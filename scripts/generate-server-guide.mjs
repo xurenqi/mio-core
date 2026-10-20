@@ -2,7 +2,7 @@
 import {readFile,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 const root=new URL('../../',import.meta.url);
-const normative=['SERVER-ACCESS.zh-CN.md','AGENTS.md','SOFTWARE-MANAGEMENT.zh-CN.md'];
+const normative=['SERVER-ACCESS.zh-CN.md','AGENTS.md','SOFTWARE-MANAGEMENT.zh-CN.md','BEHAVIOR-CHECKS.zh-CN.md'];
 const names=[...normative,'AI_CONTEXT.md','CHANGELOG.md'];
 const documents=await Promise.all(names.map(async name=>{
   const content=(await readFile(new URL(name,root),'utf8')).replace(/\r\n/g,'\n');

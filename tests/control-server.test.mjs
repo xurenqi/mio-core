@@ -3,28 +3,46 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import ts from 'typescript';
-import {sign} from '../lib/control-protocol.mjs';
+import {sign,sha} from '../lib/control-protocol.mjs';
+import {singaporeDate} from '../lib/behavior.mjs';
 import {SERVER_GUIDE} from '../lib/server-guide.generated.mjs';
 const sql=new DatabaseSync(':memory:');
 sql.exec(readFileSync(new URL('../drizzle/0001_large_devos.sql',import.meta.url),'utf8'));
 sql.exec(readFileSync(new URL('../drizzle/0002_cynical_shriek.sql',import.meta.url),'utf8'));
-test.beforeEach(()=>sql.exec('DELETE FROM control_jobs; DELETE FROM rules_sessions;'));
-const environment={MIO_CONTROL_SECRET:'a'.repeat(64),MIO_CONTROL_OWNER_EMAIL:'owner@example.test',DB:{prepare(query){let values=[];return {bind(...v){values=v;return this;},async first(){return sql.prepare(query).get(...values)??null;},async run(){return {meta:{changes:Number(sql.prepare(query).run(...values).changes)}};}};}}};
+sql.exec(readFileSync(new URL('../drizzle/0003_perpetual_wrecker.sql',import.meta.url),'utf8'));
+test.beforeEach(()=>sql.exec('DELETE FROM control_jobs; DELETE FROM rules_sessions; DELETE FROM behavior_state; DELETE FROM control_audit;'));
+const environment={MIO_CONTROL_SECRET:'a'.repeat(64),MIO_CONTROL_OWNER_EMAIL:'owner@example.test',DB:{prepare(query){let values=[];return {bind(...v){values=v;return this;},async first(){return sql.prepare(query).get(...values)??null;},async all(){return {results:sql.prepare(query).all(...values)};},async run(){return {meta:{changes:Number(sql.prepare(query).run(...values).changes)}};}};}}};
 globalThis.__mioTestEnvironment=environment;
+let approvalSource=readFileSync(new URL('../lib/approval-server.ts',import.meta.url),'utf8')
+  .replace("import {env} from 'cloudflare:workers';","const env=globalThis.__mioTestEnvironment;")
+  .replace("import {actor} from './control-server';","const actor=(r)=>globalThis.__mioTestActor(r);")
+  .replace("import {readBody} from './mio-server';","const readBody=async (r,n)=>{const s=await r.text();if(new TextEncoder().encode(s).length>n)throw Error('body_too_large');return s;};");
+for(const name of ['control-protocol.mjs','server-guide.generated.mjs','behavior.mjs'])approvalSource=approvalSource.replace("'./"+name+"'",JSON.stringify(new URL('../lib/'+name,import.meta.url).href));
+const approvalUrl='data:text/javascript;base64,'+Buffer.from(ts.transpileModule(approvalSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText).toString('base64');
+const approval=await import(approvalUrl);
 let source=readFileSync(new URL('../lib/control-server.ts',import.meta.url),'utf8')
   .replace("import {env} from 'cloudflare:workers';","const env=globalThis.__mioTestEnvironment;")
   .replace("'./control-protocol.mjs'",JSON.stringify(new URL('../lib/control-protocol.mjs',import.meta.url).href))
   .replace("'./server-guide.generated.mjs'",JSON.stringify(new URL('../lib/server-guide.generated.mjs',import.meta.url).href))
   .replace("'./rules-protocol.mjs'",JSON.stringify(new URL('../lib/rules-protocol.mjs',import.meta.url).href))
+  .replace("'./behavior.mjs'",JSON.stringify(new URL('../lib/behavior.mjs',import.meta.url).href))
+  .replace("'./approval-server'",JSON.stringify(approvalUrl))
   .replace("import {json,readBody} from './mio-server';","const json=(v,status=200)=>Response.json(v,{status});const readBody=async r=>r.text();");
 source=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
-const {controlTool,machine,rulesTool}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const {controlTool,machine,rulesTool,actor}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+globalThis.__mioTestActor=actor;
 const owner=new Request('https://test/mcp',{headers:{'oai-authenticated-user-id':'owner-site-id','oai-authenticated-user-email':environment.MIO_CONTROL_OWNER_EMAIL}});
 async function accept(request=owner){const g=await rulesTool(request,'get_server_rules',{});return rulesTool(request,'accept_server_rules',{reading_token:g.reading_token,policy_version:g.policy_version,agreement:'我已阅读并同意遵守当前规则'});}
+async function approveJob(id,decision='approve',extra={}){
+  const view=await approval.approvalView(owner),j=view.jobs.find(j=>j.job_id===id);assert.ok(j,'job visible to owner');
+  return approval.decideApproval(new Request('https://mio-core-control.bushymoose16.chatgpt.site/api/approvals',{method:'POST',headers:{...Object.fromEntries(owner.headers),'origin':'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin'},body:new URLSearchParams({job_id:id,decision,csrf:j.csrf,csrf_expires:String(j.csrf_expires),...extra})}));
+}
 async function callMachine(kind,extra={},valid=true){const body={schema_version:1,server_id:'singapore-cloud',nonce:crypto.randomUUID(),...extra};const raw=JSON.stringify(body);const stamp=String(Math.floor(Date.now()/1000));return machine(new Request('https://test/api/control/'+kind,{method:'POST',headers:{'x-mio-control-timestamp':stamp,'x-mio-control-signature':valid?await sign(environment.MIO_CONTROL_SECRET,'mio-control-request-v1\n'+stamp+'\nPOST\n/api/control/'+kind+'\n'+raw):'0'.repeat(64)},body:raw}),kind);}
 test('owner queue, deduplication, atomic lease, signed ack, private result',async()=>{
   const args={access_token:(await accept()).access_token,request_key:'integration_job_0001',command:'printf test'};
   const queued=await controlTool(owner,'execute_server_command',args);
+  assert.equal(queued.status,'awaiting_approval');assert.equal((await (await callMachine('poll')).json()).job,null);
+  await approveJob(queued.job_id);
   assert.equal((await controlTool(owner,'execute_server_command',args)).job_id,queued.job_id);
   await assert.rejects(()=>controlTool(owner,'execute_server_command',{...args,command:'different'}),/request_key_conflict/);
   assert.equal((await callMachine('poll',{},false)).status,401);
@@ -98,4 +116,71 @@ test('policy changes revoke existing grants and pending jobs; new acceptance res
     const newJob=await controlTool(owner,'execute_server_command',{access_token:next,request_key:'policy_new_job_0001',command:'true'});
     assert.equal((await (await callMachine('poll')).json()).job.job_id,newJob.job_id);
   }finally{SERVER_GUIDE.policy_sha256=oldHash;SERVER_GUIDE.policy_version=oldVersion;}
+});
+test('approval cannot be forged through missing CSRF, another user or cross-site POST',async()=>{
+  const access_token=(await accept()).access_token;
+  const j=await controlTool(owner,'execute_server_command',{access_token,request_key:'owner_approval_case_01',command:'touch /tmp/approval-test'});
+  assert.equal(j.status,'awaiting_approval');
+  const item=(await approval.approvalView(owner)).jobs[0];
+  const fields={job_id:j.job_id,decision:'approve',csrf:item.csrf,csrf_expires:String(item.csrf_expires)};
+  const request=(headers,body=fields)=>new Request('https://mio-core-control.bushymoose16.chatgpt.site/api/approvals',{method:'POST',headers,body:new URLSearchParams(body)});
+  const h={...Object.fromEntries(owner.headers),origin:'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin'};
+  await assert.rejects(()=>approval.decideApproval(request({...h,origin:'https://evil.example'})),/approval_origin_denied/);
+  await assert.rejects(()=>approval.decideApproval(request(h,{...fields,csrf:'0'.repeat(64)})),/invalid_approval/);
+  await assert.rejects(()=>approval.decideApproval(request({...h,'oai-authenticated-user-id':'another-owner'})),/invalid_approval/);
+  assert.equal((await (await callMachine('poll')).json()).job,null);
+  await approveJob(j.job_id,'reject');
+  assert.equal(sql.prepare('SELECT status FROM control_jobs WHERE job_id=?').get(j.job_id).status,'rejected');
+  await assert.rejects(()=>approval.decideApproval(request(h)),/invalid_approval/);
+});
+test('root reads need approval; unknown commands are never silently treated as read-only',async()=>{
+  const access_token=(await accept()).access_token;
+  for(const [i,command] of ['id','pwd; df -h /','id; touch /tmp/test','$(id)','python3 -c "pass"'].entries()){
+    const j=await controlTool(owner,'execute_server_command',{access_token,request_key:'classification_case_'+i,command});
+    assert.equal(j.status,i<2?'pending':'awaiting_approval');
+  }
+  const j=await controlTool(owner,'read_server_file',{access_token,request_key:'root_file_read_case',path:'/etc/mio-core/control-auth.json',as_root:true});
+  assert.equal(j.status,'awaiting_approval');
+});
+test('write backup failures pause future mutations; owner may explicitly approve one exception',async()=>{
+  const access_token=(await accept()).access_token;
+  const j=await controlTool(owner,'write_server_file',{access_token,request_key:'backup_inspection_01',path:'/tmp/check.txt',content:'new',expected_sha256:'a'.repeat(64)});
+  await approveJob(j.job_id);
+  const lease=(await (await callMachine('poll')).json()).job;
+  const stamp=Math.floor(Date.now()/1000);
+  const result={status:'succeeded',exit_code:0,stdout:'',stderr:'',truncated:false,started_at:stamp,finished_at:stamp,data:{path:'/tmp/check.txt',sha256:await sha('new'),created:false,backup_path:null}};
+  assert.equal((await (await callMachine('ack',{job_id:lease.job_id,lease_token:lease.lease_token,payload_sha256:lease.payload_sha256,result})).json()).accepted,true);
+  assert.equal(sql.prepare('SELECT paused FROM behavior_state').get().paused,1);
+  assert.equal(sql.prepare('SELECT check_status FROM control_jobs WHERE job_id=?').get(j.job_id).check_status,'failed');
+  const next=await controlTool(owner,'execute_server_command',{access_token,request_key:'paused_mutation_001',command:'touch /tmp/next'});
+  await assert.rejects(()=>approveJob(next.job_id),/checks_need_review/);
+  await approveJob(next.job_id,'approve',{override_checks:'yes'});
+  assert.equal((await (await callMachine('poll')).json()).job.job_id,next.job_id);
+  const log=JSON.stringify(sql.prepare('SELECT * FROM control_audit').all());
+  assert.ok(!log.includes('touch /tmp/next'));assert.ok(!log.includes(access_token));assert.ok(!log.includes('/tmp/check.txt'));
+});
+test('fresh dated documentation hashes clear documentation hold without adding server checks',async()=>{
+  const access_token=(await accept()).access_token;
+  const stamp=Math.floor(Date.now()/1000);
+  const ownerHash=await actor(owner);
+  sql.prepare('INSERT INTO behavior_state(actor_hash,changed_at,context_hash,changelog_hash) VALUES(?,?,?,?)').run(ownerHash,stamp,'a'.repeat(64),'b'.repeat(64));
+  for(const [i,name] of ['AI_CONTEXT.md','CHANGELOG.md'].entries()){
+    const path='/opt/mio-core/docs/'+name;
+    const j=await controlTool(owner,'read_server_file',{access_token,request_key:'documentation_read_'+i,path});
+    assert.equal(j.status,'pending');
+    const lease=(await (await callMachine('poll')).json()).job;
+    const content='最后更新：'+singaporeDate()+'\nActual change record '+i;
+    const result={status:'succeeded',exit_code:0,stdout:'',stderr:'',truncated:false,started_at:stamp,finished_at:stamp,data:{path,sha256:await sha(content),content,size_bytes:Buffer.byteLength(content),truncated:false}};
+    await callMachine('ack',{job_id:lease.job_id,lease_token:lease.lease_token,payload_sha256:lease.payload_sha256,result});
+  }
+  const state=sql.prepare('SELECT * FROM behavior_state').get();assert.equal(state.context_verified,1);assert.equal(state.changelog_verified,1);
+  const next=await controlTool(owner,'execute_server_command',{access_token,request_key:'after_documentation',command:'touch /tmp/next'});
+  await approveJob(next.job_id);assert.equal((await (await callMachine('poll')).json()).job.job_id,next.job_id);
+});
+test('an unapproved legacy pending job cannot be leased after migration',async()=>{
+  const access_token=(await accept()).access_token;
+  const j=await controlTool(owner,'execute_server_command',{access_token,request_key:'legacy_pending_test',command:'touch /tmp/old'});
+  sql.prepare("UPDATE control_jobs SET status='pending' WHERE job_id=?").run(j.job_id);
+  assert.equal((await (await callMachine('poll')).json()).job,null);
+  assert.equal(sql.prepare('SELECT status FROM control_jobs WHERE job_id=?').get(j.job_id).status,'rejected');
 });

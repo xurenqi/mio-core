@@ -3,6 +3,8 @@ import {canonical,sha,sign,verify,exact,uuid,hex,validateResult,normalize} from 
 import {json,readBody} from './mio-server';
 import {SERVER_GUIDE} from './server-guide.generated.mjs';
 import {validateRulesArguments} from './rules-protocol.mjs';
+import {requiresApproval,docRepair,SITE_ORIGIN} from './behavior.mjs';
+import {inspectReceipt,audit,pauseUnverified} from './approval-server';
 function db() {if(!env.DB)throw Error('storage_unavailable');return env.DB;}
 const now=()=>Math.floor(Date.now()/1000);
 export async function actor(request:Request) {
@@ -38,23 +40,29 @@ export async function controlTool(request:Request,name:string,args:unknown) {
   const owner=await actor(request);const normalized=normalize(name,args);
   const grant=await requireGrant(owner,normalized.access_token);
   if(name==='get_server_job_result') {
-    const row=await db().prepare('SELECT job_id,status,result_json,created_at,expires_at FROM control_jobs WHERE job_id=? AND actor_hash=?').bind(normalized.job_id,owner).first<any>();
+    const row=await db().prepare('SELECT job_id,status,result_json,created_at,expires_at,check_status FROM control_jobs WHERE job_id=? AND actor_hash=?').bind(normalized.job_id,owner).first<any>();
     if(!row)throw Error('job_not_found');
-    return {...row,status:row.status==='pending'&&row.expires_at<now()?'expired':row.status==='leased'&&row.expires_at+150<now()?'uncertain':row.status,result:row.result_json?JSON.parse(row.result_json):null,result_json:undefined,
+    const behavior=await db().prepare('SELECT paused,context_verified,changelog_verified FROM behavior_state WHERE actor_hash=?').bind(owner).first<any>();
+    return {...row,status:['pending','awaiting_approval'].includes(row.status)&&row.expires_at<now()?'expired':row.status==='leased'&&row.expires_at+150<now()?'uncertain':row.status,result:row.result_json?JSON.parse(row.result_json):null,result_json:undefined,
+      behavior:behavior?{paused:Boolean(behavior.paused),documentation_required:!behavior.context_verified||!behavior.changelog_verified}:null,
+      ...(row.status==='awaiting_approval'?{approval_url:SITE_ORIGIN+'/approvals',message:'等待所有者在控制中心核对并批准；AI 不得自行批准。'}:{}),
       ...(row.status==='rejected'&&!row.result_json?{message:'当前规则版本或会话接受已失效，待执行任务已被拒绝，未交给执行器。请重新阅读并接受规则后核查任务。'}:{})};
   }
   const {operation,payload,request_key}=normalized;
   if(!env.MIO_CONTROL_SECRET)throw Error('control_not_configured');
   const payload_json=canonical(payload), hash=await sha(canonical({operation,payload}));
+  const needsApproval=requiresApproval(operation,payload),repair=docRepair(operation,payload);
   let row=await db().prepare('SELECT job_id,payload_sha256,status FROM control_jobs WHERE actor_hash=? AND request_key=?').bind(owner,request_key).first<any>();
-  if(row){if(row.payload_sha256!==hash)throw Error('request_key_conflict');return row;}
+  const frame=(row:any)=>({...row,...(row.status==='awaiting_approval'?{approval_url:SITE_ORIGIN+'/approvals',message:'等待所有者在控制中心核对并批准；不要自行操作审批按钮。'}:{message:'任务已排队；请查询真实结果。'})});
+  if(row){if(row.payload_sha256!==hash)throw Error('request_key_conflict');return frame(row);}
   await db().prepare("UPDATE control_jobs SET status='uncertain',finished_at=? WHERE status='leased' AND expires_at<?").bind(now(),now()-150).run();
   await db().prepare("DELETE FROM control_jobs WHERE status NOT IN ('pending','leased') AND finished_at < ?").bind(now()-86400).run();
   const id=crypto.randomUUID(),created=now();
-  await db().prepare("INSERT OR IGNORE INTO control_jobs (job_id,actor_hash,request_key,operation,payload_json,payload_sha256,status,created_at,expires_at,rules_grant_hash) SELECT ?,?,?,?,?,?,'pending',?,?,? WHERE (SELECT count(*) FROM control_jobs WHERE actor_hash=? AND status IN ('pending','leased') AND expires_at>?) < 10").bind(id,owner,request_key,operation,payload_json,hash,created,created+180,grant,owner,created).run();
+  await db().prepare("INSERT OR IGNORE INTO control_jobs (job_id,actor_hash,request_key,operation,payload_json,payload_sha256,status,created_at,expires_at,rules_grant_hash,requires_approval,is_doc_repair,requested_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM control_jobs WHERE actor_hash=? AND status IN ('pending','leased','awaiting_approval') AND expires_at>?) < 10").bind(id,owner,request_key,operation,payload_json,hash,needsApproval?'awaiting_approval':'pending',created,created+(needsApproval?900:180),grant,needsApproval?1:0,repair?1:0,created,owner,created).run();
   row=await db().prepare('SELECT job_id,payload_sha256,status FROM control_jobs WHERE actor_hash=? AND request_key=?').bind(owner,request_key).first<any>();
   if(!row)throw Error('queue_full');if(row.payload_sha256!==hash)throw Error('request_key_conflict');
-  return {...row,message:'任务已排队；请用 get_server_job_result 确认真实结果。'};
+  await audit(owner,row.job_id,needsApproval?'approval_requested':'read_check_queued');
+  return frame(row);
 }
 export async function machine(request:Request,kind:'poll'|'ack') {
   const pathname='/api/control/'+kind;
@@ -69,15 +77,20 @@ export async function machine(request:Request,kind:'poll'|'ack') {
     if(kind==='ack') {
       if(!uuid.test(b.job_id)||!hex.test(b.lease_token)||!hex.test(b.payload_sha256))throw Error('invalid_ack');validateResult(b.result);
       const result_json=JSON.stringify(b.result);
+      const job=await db().prepare('SELECT * FROM control_jobs WHERE job_id=? AND lease_token=? AND payload_sha256=?').bind(b.job_id,b.lease_token,b.payload_sha256).first<any>();
       const updated=await db().prepare("UPDATE control_jobs SET status=?,result_json=?,finished_at=? WHERE job_id=? AND lease_token=? AND payload_sha256=? AND (status='leased' OR (status='uncertain' AND result_json IS NULL))").bind(b.result.status,result_json,now(),b.job_id,b.lease_token,b.payload_sha256).run();
       const prior=await db().prepare('SELECT result_json FROM control_jobs WHERE job_id=? AND lease_token=? AND payload_sha256=?').bind(b.job_id,b.lease_token,b.payload_sha256).first<any>();
+      if(updated.meta.changes===1&&job){
+        try{const check=await inspectReceipt(job,b.result);await db().prepare('UPDATE control_jobs SET check_status=? WHERE job_id=?').bind(check,b.job_id).run();}
+        catch{await pauseUnverified(job);await db().prepare('UPDATE control_jobs SET check_status=? WHERE job_id=?').bind('unverified',b.job_id).run();}
+      }
       response={schema_version:1,server_id:b.server_id,nonce:b.nonce,accepted:updated.meta.changes===1||prior?.result_json===result_json};
     } else {
-      await db().prepare("UPDATE control_jobs SET status='expired',finished_at=? WHERE status='pending' AND expires_at<?").bind(now(),now()).run();
+      await db().prepare("UPDATE control_jobs SET status='expired',finished_at=? WHERE status IN ('pending','awaiting_approval') AND expires_at<?").bind(now(),now()).run();
       // Check again at dispatch: legacy, expired, or previous-policy grants cannot run.
-      await db().prepare("UPDATE control_jobs SET status='rejected',finished_at=? WHERE status='pending' AND NOT EXISTS (SELECT 1 FROM rules_sessions s WHERE s.grant_hash=control_jobs.rules_grant_hash AND s.actor_hash=control_jobs.actor_hash AND s.policy_sha256=? AND s.accepted_at IS NOT NULL AND s.expires_at>?)").bind(now(),SERVER_GUIDE.policy_sha256,now()).run();
+      await db().prepare("UPDATE control_jobs SET status='rejected',finished_at=? WHERE status IN ('pending','awaiting_approval') AND (NOT EXISTS (SELECT 1 FROM rules_sessions s WHERE s.grant_hash=control_jobs.rules_grant_hash AND s.actor_hash=control_jobs.actor_hash AND s.policy_sha256=? AND s.accepted_at IS NOT NULL AND s.expires_at>?) OR (status='pending' AND requires_approval=1 AND owner_approved_at IS NULL))").bind(now(),SERVER_GUIDE.policy_sha256,now()).run();
       const token=(await sha(crypto.randomUUID()+crypto.randomUUID()));
-      const row=await db().prepare("UPDATE control_jobs SET status='leased',lease_token=? WHERE job_id=(SELECT j.job_id FROM control_jobs j WHERE j.status='pending' AND j.expires_at>=? AND EXISTS (SELECT 1 FROM rules_sessions s WHERE s.grant_hash=j.rules_grant_hash AND s.actor_hash=j.actor_hash AND s.policy_sha256=? AND s.accepted_at IS NOT NULL AND s.expires_at>?) ORDER BY j.created_at,j.job_id LIMIT 1) AND status='pending' RETURNING job_id,request_key,operation,payload_json,payload_sha256,created_at,expires_at,lease_token").bind(token,now(),SERVER_GUIDE.policy_sha256,now()).first<any>();
+      const row=await db().prepare("UPDATE control_jobs SET status='leased',lease_token=? WHERE job_id=(SELECT j.job_id FROM control_jobs j WHERE j.status='pending' AND j.expires_at>=? AND (j.requires_approval=0 OR j.owner_approved_at IS NOT NULL) AND (j.requires_approval=0 OR j.is_doc_repair=1 OR j.approval_override=1 OR NOT EXISTS (SELECT 1 FROM behavior_state c WHERE c.actor_hash=j.actor_hash AND (c.paused=1 OR c.context_verified=0 OR c.changelog_verified=0))) AND EXISTS (SELECT 1 FROM rules_sessions s WHERE s.grant_hash=j.rules_grant_hash AND s.actor_hash=j.actor_hash AND s.policy_sha256=? AND s.accepted_at IS NOT NULL AND s.expires_at>?) ORDER BY j.created_at,j.job_id LIMIT 1) AND status='pending' RETURNING job_id,request_key,operation,payload_json,payload_sha256,created_at,expires_at,lease_token").bind(token,now(),SERVER_GUIDE.policy_sha256,now()).first<any>();
       response={schema_version:1,server_id:b.server_id,nonce:b.nonce,job:row?{...row,payload:JSON.parse(row.payload_json),payload_json:undefined}:null};
     }
     const body=JSON.stringify(response);

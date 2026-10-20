@@ -20,7 +20,7 @@ export async function POST(request: Request) {
   const id = message.id ?? null;
   if (message.method === 'server/discover') return reply(id,{supportedVersions:['2026-07-28'],capabilities:{tools:{}}});
   if (message.method === "initialize") return reply(id, {protocolVersion: "2025-06-18",
-    capabilities: {tools: {listChanged: false}}, serverInfo: {name: "mio-core-control", version: "1.2.0"},
+    capabilities: {tools: {listChanged: false}}, serverInfo: {name: "mio-core-control", version: "1.3.0"},
     instructions: "首次接入先 get_server_rules 阅读完整规则、状态和记录；同意遵守才 accept_server_rules，不同意请停止。接受返回的一小时 access_token 必须附于命令、文件和任务结果请求；不可跨会话共享或在回复复述。规则版本变化或过期须重新阅读接受。四个快照查询无需接受。资源状态为定时快照，说明采集时间。所有操作仍需用户授权；默认 admin，确有需要才显式 as_root。不得擅改代理、DNS、客户端配置或重启业务。写文件先校验完整 SHA256。每次实际变动同步更新 Markdown、日期、变更记录和服务器副本。排队不等于成功，uncertain 不自动重试。"});
   if (message.method === "notifications/initialized") return new Response(null, {status: 202});
   if (message.method === "ping") return reply(id, {});
