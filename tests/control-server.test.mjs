@@ -11,7 +11,8 @@ sql.exec(readFileSync(new URL('../drizzle/0001_large_devos.sql',import.meta.url)
 sql.exec(readFileSync(new URL('../drizzle/0002_cynical_shriek.sql',import.meta.url),'utf8'));
 sql.exec(readFileSync(new URL('../drizzle/0003_perpetual_wrecker.sql',import.meta.url),'utf8'));
 sql.exec(readFileSync(new URL('../drizzle/0004_brainy_ares.sql',import.meta.url),'utf8'));
-test.beforeEach(()=>sql.exec('DELETE FROM control_jobs; DELETE FROM rules_sessions; DELETE FROM behavior_state; DELETE FROM control_audit;'));
+sql.exec(readFileSync(new URL('../drizzle/0005_lean_exiles.sql',import.meta.url),'utf8'));
+test.beforeEach(()=>sql.exec('DELETE FROM control_jobs; DELETE FROM rules_sessions; DELETE FROM behavior_state; DELETE FROM control_audit; DELETE FROM temporary_grants;'));
 const environment={MIO_CONTROL_SECRET:'a'.repeat(64),MIO_CONTROL_OWNER_EMAIL:'owner@example.test',DB:{prepare(query){let values=[];return {bind(...v){values=v;return this;},async first(){return sql.prepare(query).get(...values)??null;},async all(){return {results:sql.prepare(query).all(...values)};},async run(){return {meta:{changes:Number(sql.prepare(query).run(...values).changes)}};}};}}};
 globalThis.__mioTestEnvironment=environment;
 let approvalSource=readFileSync(new URL('../lib/approval-server.ts',import.meta.url),'utf8')
@@ -215,4 +216,62 @@ test('approval signatures bind the Chinese explanation and request-key retries c
   sql.prepare('UPDATE control_jobs SET approval_description=? WHERE job_id=?').run(testDescription+'补充：这是另一份说明。',j.job_id);
   const req=new Request('https://mio-core-control.bushymoose16.chatgpt.site/api/approvals',{method:'POST',headers:{...Object.fromEntries(owner.headers),origin:'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin'},body:new URLSearchParams({job_id:j.job_id,decision:'approve',csrf:item.csrf,csrf_expires:String(item.csrf_expires)})});
   await assert.rejects(()=>approval.decideApproval(req),/invalid_approval/);
+});
+async function temporaryRequest(extra={},request=owner,view=null){
+  const v=view??await approval.approvalView(request),f=v.temporary_form;
+  return new Request('https://mio-core-control.bushymoose16.chatgpt.site/api/temporary-authorization',{method:'POST',headers:{...Object.fromEntries(request.headers),origin:'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin'},body:new URLSearchParams({decision:'enable',minutes:'30',confirm_all:'yes',version:f.version,csrf:f.csrf,csrf_expires:String(f.csrf_expires),...extra})});
+}
+test('temporary window: default off; owner, duration, confirmation and CSRF required; replay denied',async()=>{
+  assert.equal((await approval.approvalView(owner)).temporary,null);
+  for(const minutes of ['0','1441','1.5','NaN'])await assert.rejects(()=>temporaryRequest({minutes}).then(approval.decideTemporary),/invalid_temporary_duration/);
+  await assert.rejects(()=>temporaryRequest({confirm_all:'no'}).then(approval.decideTemporary),/invalid_temporary_duration/);
+  await assert.rejects(()=>temporaryRequest({csrf:'x'}).then(approval.decideTemporary),/invalid_approval/);
+  const evil=await temporaryRequest();evil.headers.set('origin','https://evil.test');await assert.rejects(()=>approval.decideTemporary(evil),/approval_origin_denied/);
+  const anonymous=await temporaryRequest();anonymous.headers.delete('oai-authenticated-user-email');await assert.rejects(()=>approval.decideTemporary(anonymous),/owner_required/);
+  const old=await approval.approvalView(owner);
+  await approval.decideTemporary(await temporaryRequest({},owner,old));
+  assert.ok((await approval.approvalView(owner)).temporary);
+  await assert.rejects(()=>temporaryRequest({},owner,old).then(approval.decideTemporary),/approval_already_used/);
+  await approval.decideTemporary(await temporaryRequest({decision:'disable'}));
+  assert.equal((await approval.approvalView(owner)).temporary,null);
+  await assert.rejects(()=>temporaryRequest({},owner,old).then(approval.decideTemporary),/approval_already_used/);
+});
+test('temporary all scope queues root without individual approval, keeps Chinese and rules checks, preserves waiting jobs',async()=>{
+  const access_token=(await accept()).access_token;
+  const waiting=await controlTool(owner,'execute_server_command',{access_token,request_key:'temp_waiting_0001',command:'printf old'});
+  await approval.decideTemporary(await temporaryRequest());
+  await assert.rejects(()=>rawControlTool(owner,'execute_server_command',{access_token,request_key:'temp_missing_0001',command:'printf no'}),/approval_description_required/);
+  await assert.rejects(()=>controlTool(owner,'execute_server_command',{access_token:'0'.repeat(64),request_key:'temp_norules_0001',command:'printf no'}),/rules_acceptance_required/);
+  const j=await controlTool(owner,'execute_server_command',{access_token,request_key:'temp_root_000001',command:'printf synthetic',as_root:true});
+  assert.equal(j.status,'pending');assert.equal(j.authorization,'temporary');
+  assert.equal(sql.prepare('SELECT status FROM control_jobs WHERE job_id=?').get(waiting.job_id).status,'awaiting_approval');
+  const lease=(await (await callMachine('poll')).json()).job;assert.equal(lease.job_id,j.job_id);assert.equal(lease.payload.as_root,true);
+  assert.equal(Object.keys(lease).length,8); // original agent frame unchanged
+  assert.ok(sql.prepare("SELECT 1 FROM control_audit WHERE event='temporary_authorization_used'").get());
+});
+test('temporary expiry, revocation and policy changes block dispatch; new jobs return to owner approval',async()=>{
+  for(const mode of ['expire','close','policy']){
+    sql.exec('DELETE FROM temporary_grants; DELETE FROM control_jobs;');
+    const access_token=(await accept()).access_token;
+    await approval.decideTemporary(await temporaryRequest());
+    const j=await controlTool(owner,'execute_server_command',{access_token,request_key:'temp_revoke_'+mode,command:'printf synthetic'});
+    if(mode==='expire')sql.exec('UPDATE temporary_grants SET expires_at=0');
+    if(mode==='policy')sql.exec("UPDATE temporary_grants SET policy_sha256='old'");
+    if(mode==='close')await approval.decideTemporary(await temporaryRequest({decision:'disable'}));
+    assert.equal((await (await callMachine('poll')).json()).job,null);
+    assert.equal(sql.prepare('SELECT status FROM control_jobs WHERE job_id=?').get(j.job_id).status,'rejected');
+    assert.equal((await controlTool(owner,'execute_server_command',{access_token,request_key:'temp_after_'+mode,command:'printf new'})).status,'awaiting_approval');
+  }
+});
+test('temporary owner exception bypasses holds without clearing failed checks; individually approved jobs survive closing',async()=>{
+  const access_token=(await accept()).access_token;
+  const manual=await controlTool(owner,'execute_server_command',{access_token,request_key:'temp_manual_0001',command:'printf manual'});await approveJob(manual.job_id);
+  sql.prepare('INSERT INTO behavior_state VALUES(?,?,?,?,0,0,1)').run(await sha('owner-site-id'),1,'a','b');
+  await approval.decideTemporary(await temporaryRequest());
+  const j=await controlTool(owner,'execute_server_command',{access_token,request_key:'temp_exception_001',command:'printf synthetic'});
+  assert.equal((await (await callMachine('poll')).json()).job.job_id,j.job_id);
+  assert.equal(sql.prepare('SELECT paused FROM behavior_state').get().paused,1);
+  await approval.decideTemporary(await temporaryRequest({decision:'disable'}));
+  sql.exec('DELETE FROM behavior_state;');
+  assert.equal((await (await callMachine('poll')).json()).job.job_id,manual.job_id);
 });

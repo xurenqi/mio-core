@@ -16,6 +16,7 @@ export const controlJobs = sqliteTable('control_jobs', {
   isDocRepair:integer('is_doc_repair').notNull().default(0),requestedAt:integer('requested_at'),
   checkStatus:text('check_status'),
   approvalDescription:text('approval_description'),
+  temporaryGrantId:text('temporary_grant_id'),
 },(table)=>[uniqueIndex('control_actor_request').on(table.actorHash,table.requestKey)]);
 export const rulesSessions = sqliteTable('rules_sessions', {
   readingHash:text('reading_hash').primaryKey(),actorHash:text('actor_hash').notNull(),
@@ -31,4 +32,9 @@ export const behaviorState=sqliteTable('behavior_state',{
 export const controlAudit=sqliteTable('control_audit',{
   eventId:text('event_id').primaryKey(),actorHash:text('actor_hash').notNull(),jobId:text('job_id').notNull(),
   event:text('event').notNull(),at:integer('at').notNull(),
+});
+export const temporaryGrants=sqliteTable('temporary_grants',{
+  actorHash:text('actor_hash').primaryKey(),grantId:text('grant_id').notNull(),
+  policySha256:text('policy_sha256').notNull(),issuedAt:integer('issued_at').notNull(),
+  expiresAt:integer('expires_at').notNull(),
 });

@@ -17,7 +17,34 @@ export async function approvalView(request:Request){
   const state=await db().prepare('SELECT changed_at,context_verified,changelog_verified,paused FROM behavior_state WHERE actor_hash=?').bind(owner).first<any>();
   const exp=now()+600;
   const history=await db().prepare('SELECT job_id,event,at FROM control_audit WHERE actor_hash=? ORDER BY at DESC,event_id DESC LIMIT 20').bind(owner).all<any>();
-  return {state,history:history.results,jobs:await Promise.all(rows.results.map(async row=>({...row,description_valid:validApprovalDescription(row.approval_description),payload:JSON.parse(row.payload_json),csrf_expires:exp,csrf:await sign(env.MIO_CONTROL_SECRET,'owner-approval-v2\n'+owner+'\n'+row.job_id+'\n'+row.payload_sha256+'\n'+await sha(row.approval_description??'')+'\n'+exp)})))};
+  const temporary=await db().prepare('SELECT grant_id,issued_at,expires_at FROM temporary_grants WHERE actor_hash=? AND policy_sha256=? AND expires_at>?').bind(owner,SERVER_GUIDE.policy_sha256,now()).first<any>();
+  const record=await db().prepare('SELECT grant_id FROM temporary_grants WHERE actor_hash=?').bind(owner).first<any>();
+  const version=record?.grant_id??'off';
+  return {state,temporary,temporary_form:{version,csrf_expires:exp,csrf:await sign(env.MIO_CONTROL_SECRET,'temporary-all-v1\n'+owner+'\n'+SERVER_GUIDE.policy_sha256+'\n'+version+'\n'+exp)},history:history.results,jobs:await Promise.all(rows.results.map(async row=>({...row,description_valid:validApprovalDescription(row.approval_description),payload:JSON.parse(row.payload_json),csrf_expires:exp,csrf:await sign(env.MIO_CONTROL_SECRET,'owner-approval-v2\n'+owner+'\n'+row.job_id+'\n'+row.payload_sha256+'\n'+await sha(row.approval_description??'')+'\n'+exp)})))};
+}
+// Browser owner action only; never exposed as an MCP tool.
+export async function decideTemporary(request:Request){
+  if(!sameOriginApproval(request))throw Error('approval_origin_denied');
+  const owner=await actor(request);
+  if(!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded'))throw Error('invalid_approval');
+  const form=new URLSearchParams(await readBody(request,8192));
+  const exp=Number(form.get('csrf_expires')),version=form.get('version'),csrf=form.get('csrf'),decision=form.get('decision');
+  if(!version||!['enable','disable'].includes(String(decision))||!Number.isSafeInteger(exp)||exp<now()||exp>now()+610||!csrf||!await verify(env.MIO_CONTROL_SECRET,'temporary-all-v1\n'+owner+'\n'+SERVER_GUIDE.policy_sha256+'\n'+version+'\n'+exp,csrf))throw Error('invalid_approval');
+  const current=await db().prepare('SELECT grant_id,expires_at,policy_sha256 FROM temporary_grants WHERE actor_hash=?').bind(owner).first<any>();
+  if((current?.grant_id??'off')!==version)throw Error('approval_already_used');
+  if(decision==='disable'){
+    const updated=await db().prepare('UPDATE temporary_grants SET grant_id=?,expires_at=0 WHERE actor_hash=? AND grant_id=?').bind(crypto.randomUUID(),owner,version).run();
+    if(updated.meta.changes!==1)throw Error('approval_already_used');
+    await audit(owner,version,'temporary_authorization_closed');return;
+  }
+  const minutes=Number(form.get('minutes'));
+  if(current&&current.expires_at>now()&&current.policy_sha256===SERVER_GUIDE.policy_sha256)throw Error('approval_already_used');
+  if(!Number.isSafeInteger(minutes)||minutes<1||minutes>1440||form.get('confirm_all')!=='yes')throw Error('invalid_temporary_duration');
+  const id=crypto.randomUUID(),created=now();
+  // A consumed enable form cannot be replayed to extend an active window.
+  const saved=await db().prepare('INSERT INTO temporary_grants(actor_hash,grant_id,policy_sha256,issued_at,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(actor_hash) DO UPDATE SET grant_id=excluded.grant_id,policy_sha256=excluded.policy_sha256,issued_at=excluded.issued_at,expires_at=excluded.expires_at WHERE temporary_grants.grant_id=?').bind(owner,id,SERVER_GUIDE.policy_sha256,created,created+minutes*60,version).run();
+  if(saved.meta.changes!==1)throw Error('approval_already_used');
+  await audit(owner,id,'temporary_authorization_opened');
 }
 export async function decideApproval(request:Request){
   if(!sameOriginApproval(request))throw Error('approval_origin_denied');

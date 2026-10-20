@@ -36,6 +36,13 @@
       "when": 1792517428347,
       "tag": "0004_brainy_ares",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1792518599786,
+      "tag": "0005_lean_exiles",
+      "breakpoints": true
     }
   ]
 }
