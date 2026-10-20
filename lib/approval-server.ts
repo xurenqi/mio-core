@@ -2,7 +2,7 @@ import {env} from 'cloudflare:workers';
 import {actor} from './control-server';
 import {sha,sign,verify,uuid} from './control-protocol.mjs';
 import {SERVER_GUIDE} from './server-guide.generated.mjs';
-import {documentEvidence,sameOriginApproval} from './behavior.mjs';
+import {documentEvidence,sameOriginApproval,validApprovalDescription} from './behavior.mjs';
 import {readBody} from './mio-server';
 const now=()=>Math.floor(Date.now()/1000);
 function db(){if(!env.DB)throw Error('storage_unavailable');return env.DB;}
@@ -13,11 +13,11 @@ export async function audit(owner:string,id:string,event:string){
 }
 export async function approvalView(request:Request){
   const owner=await actor(request);
-  const rows=await db().prepare("SELECT job_id,operation,payload_json,payload_sha256,status,expires_at,requested_at,is_doc_repair FROM control_jobs WHERE actor_hash=? AND status='awaiting_approval' AND expires_at>? ORDER BY requested_at LIMIT 10").bind(owner,now()).all<any>();
+  const rows=await db().prepare("SELECT job_id,operation,payload_json,payload_sha256,status,expires_at,requested_at,is_doc_repair,approval_description FROM control_jobs WHERE actor_hash=? AND status='awaiting_approval' AND expires_at>? ORDER BY requested_at LIMIT 10").bind(owner,now()).all<any>();
   const state=await db().prepare('SELECT changed_at,context_verified,changelog_verified,paused FROM behavior_state WHERE actor_hash=?').bind(owner).first<any>();
   const exp=now()+600;
   const history=await db().prepare('SELECT job_id,event,at FROM control_audit WHERE actor_hash=? ORDER BY at DESC,event_id DESC LIMIT 20').bind(owner).all<any>();
-  return {state,history:history.results,jobs:await Promise.all(rows.results.map(async row=>({...row,payload:JSON.parse(row.payload_json),csrf_expires:exp,csrf:await sign(env.MIO_CONTROL_SECRET,'owner-approval-v1\n'+owner+'\n'+row.job_id+'\n'+row.payload_sha256+'\n'+exp)})))};
+  return {state,history:history.results,jobs:await Promise.all(rows.results.map(async row=>({...row,description_valid:validApprovalDescription(row.approval_description),payload:JSON.parse(row.payload_json),csrf_expires:exp,csrf:await sign(env.MIO_CONTROL_SECRET,'owner-approval-v2\n'+owner+'\n'+row.job_id+'\n'+row.payload_sha256+'\n'+await sha(row.approval_description??'')+'\n'+exp)})))};
 }
 export async function decideApproval(request:Request){
   if(!sameOriginApproval(request))throw Error('approval_origin_denied');
@@ -26,13 +26,14 @@ export async function decideApproval(request:Request){
   const form=new URLSearchParams(await readBody(request,8192));
   const id=form.get('job_id'),decision=form.get('decision'),exp=Number(form.get('csrf_expires')),csrf=form.get('csrf');
   if(typeof id!=='string'||!uuid.test(id)||!['approve','reject'].includes(String(decision))||!Number.isSafeInteger(exp)||exp<now()||exp>now()+610||typeof csrf!=='string')throw Error('invalid_approval');
-  const row=await db().prepare("SELECT payload_sha256,rules_grant_hash,is_doc_repair FROM control_jobs WHERE job_id=? AND actor_hash=? AND status='awaiting_approval' AND expires_at>?").bind(id,owner,now()).first<any>();
-  if(!row||!await verify(env.MIO_CONTROL_SECRET,'owner-approval-v1\n'+owner+'\n'+id+'\n'+row.payload_sha256+'\n'+exp,csrf))throw Error('invalid_approval');
+  const row=await db().prepare("SELECT payload_sha256,rules_grant_hash,is_doc_repair,approval_description FROM control_jobs WHERE job_id=? AND actor_hash=? AND status='awaiting_approval' AND expires_at>?").bind(id,owner,now()).first<any>();
+  if(!row||!await verify(env.MIO_CONTROL_SECRET,'owner-approval-v2\n'+owner+'\n'+id+'\n'+row.payload_sha256+'\n'+await sha(row.approval_description??'')+'\n'+exp,csrf))throw Error('invalid_approval');
   const override=form.get('override_checks')==='yes';
   if(decision==='reject'){
     await db().prepare("UPDATE control_jobs SET status='rejected',finished_at=? WHERE job_id=? AND actor_hash=? AND status='awaiting_approval'").bind(now(),id,owner).run();
     await audit(owner,id,'owner_rejected');return;
   }
+  if(!validApprovalDescription(row.approval_description))throw Error('approval_description_required');
   const active=await db().prepare('SELECT 1 FROM rules_sessions WHERE actor_hash=? AND grant_hash=? AND policy_sha256=? AND accepted_at IS NOT NULL AND expires_at>?').bind(owner,row.rules_grant_hash,SERVER_GUIDE.policy_sha256,now()).first();
   if(!active)throw Error('rules_acceptance_expired');
   const state=await db().prepare('SELECT paused,context_verified,changelog_verified FROM behavior_state WHERE actor_hash=?').bind(owner).first<any>();

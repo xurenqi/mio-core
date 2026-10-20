@@ -3,7 +3,7 @@ import {canonical,sha,sign,verify,exact,uuid,hex,validateResult,normalize} from 
 import {json,readBody} from './mio-server';
 import {SERVER_GUIDE} from './server-guide.generated.mjs';
 import {validateRulesArguments} from './rules-protocol.mjs';
-import {requiresApproval,docRepair,SITE_ORIGIN} from './behavior.mjs';
+import {requiresApproval,docRepair,SITE_ORIGIN,validApprovalDescription} from './behavior.mjs';
 import {inspectReceipt,audit,pauseUnverified} from './approval-server';
 function db() {if(!env.DB)throw Error('storage_unavailable');return env.DB;}
 const now=()=>Math.floor(Date.now()/1000);
@@ -52,15 +52,18 @@ export async function controlTool(request:Request,name:string,args:unknown) {
   if(!env.MIO_CONTROL_SECRET)throw Error('control_not_configured');
   const payload_json=canonical(payload), hash=await sha(canonical({operation,payload}));
   const needsApproval=requiresApproval(operation,payload),repair=docRepair(operation,payload);
-  let row=await db().prepare('SELECT job_id,payload_sha256,status FROM control_jobs WHERE actor_hash=? AND request_key=?').bind(owner,request_key).first<any>();
+  const description=normalized.approval_description??null;
+  if(needsApproval&&!validApprovalDescription(description))throw Error('approval_description_required');
+  if(description!==null&&(typeof description!=='string'||new TextEncoder().encode(description).length>2048))throw Error('approval_description_required');
+  let row=await db().prepare('SELECT job_id,payload_sha256,status,approval_description FROM control_jobs WHERE actor_hash=? AND request_key=?').bind(owner,request_key).first<any>();
   const frame=(row:any)=>({...row,...(row.status==='awaiting_approval'?{approval_url:SITE_ORIGIN+'/approvals',message:'等待所有者在控制中心核对并批准；不要自行操作审批按钮。'}:{message:'任务已排队；请查询真实结果。'})});
-  if(row){if(row.payload_sha256!==hash)throw Error('request_key_conflict');return frame(row);}
+  if(row){if(row.payload_sha256!==hash||row.approval_description!==description)throw Error('request_key_conflict');return frame(row);}
   await db().prepare("UPDATE control_jobs SET status='uncertain',finished_at=? WHERE status='leased' AND expires_at<?").bind(now(),now()-150).run();
   await db().prepare("DELETE FROM control_jobs WHERE status NOT IN ('pending','leased') AND finished_at < ?").bind(now()-86400).run();
   const id=crypto.randomUUID(),created=now();
-  await db().prepare("INSERT OR IGNORE INTO control_jobs (job_id,actor_hash,request_key,operation,payload_json,payload_sha256,status,created_at,expires_at,rules_grant_hash,requires_approval,is_doc_repair,requested_at) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM control_jobs WHERE actor_hash=? AND status IN ('pending','leased','awaiting_approval') AND expires_at>?) < 10").bind(id,owner,request_key,operation,payload_json,hash,needsApproval?'awaiting_approval':'pending',created,created+(needsApproval?900:180),grant,needsApproval?1:0,repair?1:0,created,owner,created).run();
-  row=await db().prepare('SELECT job_id,payload_sha256,status FROM control_jobs WHERE actor_hash=? AND request_key=?').bind(owner,request_key).first<any>();
-  if(!row)throw Error('queue_full');if(row.payload_sha256!==hash)throw Error('request_key_conflict');
+  await db().prepare("INSERT OR IGNORE INTO control_jobs (job_id,actor_hash,request_key,operation,payload_json,payload_sha256,status,created_at,expires_at,rules_grant_hash,requires_approval,is_doc_repair,requested_at,approval_description) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM control_jobs WHERE actor_hash=? AND status IN ('pending','leased','awaiting_approval') AND expires_at>?) < 10").bind(id,owner,request_key,operation,payload_json,hash,needsApproval?'awaiting_approval':'pending',created,created+(needsApproval?900:180),grant,needsApproval?1:0,repair?1:0,created,description,owner,created).run();
+  row=await db().prepare('SELECT job_id,payload_sha256,status,approval_description FROM control_jobs WHERE actor_hash=? AND request_key=?').bind(owner,request_key).first<any>();
+  if(!row)throw Error('queue_full');if(row.payload_sha256!==hash||row.approval_description!==description)throw Error('request_key_conflict');
   await audit(owner,row.job_id,needsApproval?'approval_requested':'read_check_queued');
   return frame(row);
 }

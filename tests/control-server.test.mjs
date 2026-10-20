@@ -10,6 +10,7 @@ const sql=new DatabaseSync(':memory:');
 sql.exec(readFileSync(new URL('../drizzle/0001_large_devos.sql',import.meta.url),'utf8'));
 sql.exec(readFileSync(new URL('../drizzle/0002_cynical_shriek.sql',import.meta.url),'utf8'));
 sql.exec(readFileSync(new URL('../drizzle/0003_perpetual_wrecker.sql',import.meta.url),'utf8'));
+sql.exec(readFileSync(new URL('../drizzle/0004_brainy_ares.sql',import.meta.url),'utf8'));
 test.beforeEach(()=>sql.exec('DELETE FROM control_jobs; DELETE FROM rules_sessions; DELETE FROM behavior_state; DELETE FROM control_audit;'));
 const environment={MIO_CONTROL_SECRET:'a'.repeat(64),MIO_CONTROL_OWNER_EMAIL:'owner@example.test',DB:{prepare(query){let values=[];return {bind(...v){values=v;return this;},async first(){return sql.prepare(query).get(...values)??null;},async all(){return {results:sql.prepare(query).all(...values)};},async run(){return {meta:{changes:Number(sql.prepare(query).run(...values).changes)}};}};}}};
 globalThis.__mioTestEnvironment=environment;
@@ -29,7 +30,9 @@ let source=readFileSync(new URL('../lib/control-server.ts',import.meta.url),'utf
   .replace("'./approval-server'",JSON.stringify(approvalUrl))
   .replace("import {json,readBody} from './mio-server';","const json=(v,status=200)=>Response.json(v,{status});const readBody=async r=>r.text();");
 source=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText;
-const {controlTool,machine,rulesTool,actor}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const {controlTool:rawControlTool,machine,rulesTool,actor}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const testDescription='内容：运行本地虚构测试任务；目的：检验审批接口和权限限制；影响：只使用测试数据库，不执行真实服务器命令。';
+const controlTool=(request,name,args)=>rawControlTool(request,name,name==='get_server_job_result'?args:{approval_description:testDescription,...args});
 globalThis.__mioTestActor=actor;
 const owner=new Request('https://test/mcp',{headers:{'oai-authenticated-user-id':'owner-site-id','oai-authenticated-user-email':environment.MIO_CONTROL_OWNER_EMAIL}});
 async function accept(request=owner){const g=await rulesTool(request,'get_server_rules',{});return rulesTool(request,'accept_server_rules',{reading_token:g.reading_token,policy_version:g.policy_version,agreement:'我已阅读并同意遵守当前规则'});}
@@ -183,4 +186,33 @@ test('an unapproved legacy pending job cannot be leased after migration',async()
   sql.prepare("UPDATE control_jobs SET status='pending' WHERE job_id=?").run(j.job_id);
   assert.equal((await (await callMachine('poll')).json()).job,null);
   assert.equal(sql.prepare('SELECT status FROM control_jobs WHERE job_id=?').get(j.job_id).status,'rejected');
+});
+test('new approval requests require structured Chinese description; exact read checks remain available',async()=>{
+  const access_token=(await accept()).access_token;
+  const args={access_token,request_key:'cn_description_required',command:'printf test'};
+  for(const approval_description of [undefined,'Print a harmless test','内容：打印测试；目的：验证审批。','内容：操作；目的：操作；影响：操作','内容：'+('中'.repeat(3000))+'目的：检查审批影响：不改文件'])await assert.rejects(()=>rawControlTool(owner,'execute_server_command',{...args,approval_description}),/approval_description_required/);
+  assert.equal(sql.prepare('SELECT count(*) n FROM control_jobs').get().n,0);
+  const good=await rawControlTool(owner,'execute_server_command',{...args,approval_description:testDescription});
+  assert.equal(good.status,'awaiting_approval');
+  const row=(await approval.approvalView(owner)).jobs[0];assert.equal(row.approval_description,testDescription);assert.equal(row.description_valid,true);
+  const read=await rawControlTool(owner,'execute_server_command',{access_token,request_key:'cn_read_still_direct',command:'id'});assert.equal(read.status,'pending');
+});
+test('legacy missing descriptions cannot be approved even as exceptions; rejection remains available',async()=>{
+  const access_token=(await accept()).access_token;
+  const j=await controlTool(owner,'execute_server_command',{access_token,request_key:'cn_legacy_missing_01',command:'printf test'});
+  sql.prepare('UPDATE control_jobs SET approval_description=NULL WHERE job_id=?').run(j.job_id);
+  assert.equal((await approval.approvalView(owner)).jobs[0].description_valid,false);
+  await assert.rejects(()=>approveJob(j.job_id,'approve',{override_checks:'yes'}),/approval_description_required/);
+  await approveJob(j.job_id,'reject');
+  assert.equal(sql.prepare('SELECT status FROM control_jobs WHERE job_id=?').get(j.job_id).status,'rejected');
+});
+test('approval signatures bind the Chinese explanation and request-key retries cannot change it',async()=>{
+  const access_token=(await accept()).access_token;
+  const args={access_token,request_key:'cn_bound_description',command:'printf test',approval_description:testDescription};
+  const j=await rawControlTool(owner,'execute_server_command',args);
+  await assert.rejects(()=>rawControlTool(owner,'execute_server_command',{...args,approval_description:'内容：执行另一项虚构操作；目的：检查说明不可被替换；影响：仍然仅操作测试数据，不修改真实服务器。'}),/request_key_conflict/);
+  const item=(await approval.approvalView(owner)).jobs[0];
+  sql.prepare('UPDATE control_jobs SET approval_description=? WHERE job_id=?').run(testDescription+'补充：这是另一份说明。',j.job_id);
+  const req=new Request('https://mio-core-control.bushymoose16.chatgpt.site/api/approvals',{method:'POST',headers:{...Object.fromEntries(owner.headers),origin:'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin'},body:new URLSearchParams({job_id:j.job_id,decision:'approve',csrf:item.csrf,csrf_expires:String(item.csrf_expires)})});
+  await assert.rejects(()=>approval.decideApproval(req),/invalid_approval/);
 });

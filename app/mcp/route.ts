@@ -39,6 +39,7 @@ export async function POST(request: Request) {
     const data = rules?await rulesTool(request,name,args):control?await controlTool(request,name,args):toolPayload(name, args, await latestSnapshot());
     return reply(id, {content: [{type: "text", text: JSON.stringify(data)}], structuredContent: data});
   } catch (e) {const code=e instanceof Error?e.message:'';
+    if(code==='approval_description_required')return reply(id,{isError:true,content:[{type:'text',text:'审批申请必须附 approval_description 中文说明，格式为：内容：具体操作；目的：为什么操作；影响：涉及文件、服务、重启与风险。不能只贴命令，补齐后重新提交。'}],structuredContent:{status:code}});
     if(code.startsWith('rules_')){const data=rulesFailure(code,SERVER_GUIDE.policy_version);return reply(id,{isError:true,content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data});}
     return reply(id, {isError: true, content: [{type: "text", text: ['owner_required','request_key_conflict','queue_full','job_not_found'].includes(code)?code:'Operation unavailable; no execution or live state can be inferred.'}]});}
 }

@@ -1,0 +1,1 @@
+ALTER TABLE `control_jobs` ADD `approval_description` text;

@@ -19,12 +19,13 @@ export default async function Approvals(){
     {view.jobs.map(job=><section key={job.job_id} className="mt-6 rounded-2xl border border-slate-200 bg-white p-5">
       <h2 className="font-semibold">{job.operation==='exec'?'执行命令':job.operation==='read_file'?'管理员文件读取':'修改文件'}</h2>
       <p className="mt-2 text-sm">执行身份：{job.payload.as_root?'root（管理员）':'admin'} · 申请：{new Date((job.requested_at??0)*1000).toLocaleString('zh-CN',{timeZone:'Asia/Singapore'})}</p>
+      <div className={`mt-4 rounded-xl border p-4 text-sm leading-7 ${job.description_valid?'border-sky-100 bg-sky-50':'border-amber-200 bg-amber-50'}`}><h3 className="font-semibold">中文审批说明</h3><p className="mt-2 whitespace-pre-wrap break-words">{job.description_valid?job.approval_description:'此旧申请缺少合格的中文内容、目的和影响说明，不能批准。请让 AI 按新规则重新提交；也可拒绝此申请。'}</p></div>
       <pre className="mt-4 overflow-x-auto whitespace-pre-wrap break-all rounded-xl bg-slate-50 p-4 text-xs leading-6">{JSON.stringify(job.payload,null,2)}</pre>
       {job.payload.as_root&&<p className="mt-3 text-sm text-amber-800">管理员命令可能影响整个服务器，包括控制中心、代理和 DNS。请按本次实际范围核对。</p>}
       <form action="/api/approvals" method="post" className="mt-5 flex flex-wrap items-center gap-3">
         <input type="hidden" name="job_id" value={job.job_id}/><input type="hidden" name="csrf" value={job.csrf}/><input type="hidden" name="csrf_expires" value={job.csrf_expires}/>
         {review&&!job.is_doc_repair&&<label className="w-full text-sm"><input type="checkbox" name="override_checks" value="yes" className="mr-2"/>我同意本项例外执行，稍后处理检查或文档问题</label>}
-        <button name="decision" value="approve" className="rounded-lg bg-slate-900 px-4 py-2 text-sm text-white">批准本项执行</button>
+        <button name="decision" value="approve" disabled={!job.description_valid} className="rounded-lg bg-slate-900 px-4 py-2 text-sm text-white disabled:cursor-not-allowed disabled:opacity-40">批准本项执行</button>
         <button name="decision" value="reject" className="rounded-lg border px-4 py-2 text-sm">拒绝</button>
       </form>
     </section>)}

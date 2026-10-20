@@ -15,6 +15,7 @@ export const controlJobs = sqliteTable('control_jobs', {
   ownerApprovedAt:integer('owner_approved_at'),approvalOverride:integer('approval_override').notNull().default(0),
   isDocRepair:integer('is_doc_repair').notNull().default(0),requestedAt:integer('requested_at'),
   checkStatus:text('check_status'),
+  approvalDescription:text('approval_description'),
 },(table)=>[uniqueIndex('control_actor_request').on(table.actorHash,table.requestKey)]);
 export const rulesSessions = sqliteTable('rules_sessions', {
   readingHash:text('reading_hash').primaryKey(),actorHash:text('actor_hash').notNull(),
