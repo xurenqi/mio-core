@@ -1,6 +1,8 @@
 import {env} from 'cloudflare:workers';
 import {canonical,sha,sign,verify,exact,uuid,hex,validateResult,normalize} from './control-protocol.mjs';
 import {json,readBody} from './mio-server';
+import {SERVER_GUIDE} from './server-guide.generated.mjs';
+import {validateRulesArguments} from './rules-protocol.mjs';
 function db() {if(!env.DB)throw Error('storage_unavailable');return env.DB;}
 const now=()=>Math.floor(Date.now()/1000);
 export async function actor(request:Request) {
@@ -9,12 +11,37 @@ export async function actor(request:Request) {
   if(!id||!email||!env.MIO_CONTROL_OWNER_EMAIL||email.toLowerCase()!==env.MIO_CONTROL_OWNER_EMAIL.toLowerCase())throw Error('owner_required');
   return sha(id);
 }
+async function freshToken(){return sha(crypto.randomUUID()+crypto.randomUUID());}
+export async function rulesTool(request:Request,name:string,args:any){
+  const owner=await actor(request);validateRulesArguments(name,args);
+  if(name==='get_server_rules'){
+    const token=await freshToken();const created=now();
+    await db().prepare('DELETE FROM rules_sessions WHERE expires_at < ?').bind(created-7*86400).run();
+    await db().prepare('INSERT INTO rules_sessions (reading_hash,actor_hash,policy_sha256,issued_at,expires_at) VALUES (?,?,?,?,?)').bind(await sha(token),owner,SERVER_GUIDE.policy_sha256,created,created+1800).run();
+    return {...SERVER_GUIDE,reading_token:token,reading_expires_at:created+1800,acceptance_required:true,agreement:'我已阅读并同意遵守当前规则',next_tool:'accept_server_rules'};
+  }
+  if(args.policy_version!==SERVER_GUIDE.policy_version)throw Error('rules_version_changed');
+  const token=await freshToken(),created=now();
+  const accepted=await db().prepare('UPDATE rules_sessions SET accepted_at=?,grant_hash=?,expires_at=? WHERE reading_hash=? AND actor_hash=? AND policy_sha256=? AND accepted_at IS NULL AND expires_at>? RETURNING accepted_at').bind(created,await sha(token),created+3600,await sha(args.reading_token),owner,SERVER_GUIDE.policy_sha256,created).first<any>();
+  if(!accepted)throw Error('rules_reading_expired_or_consumed');
+  return {status:'accepted',policy_version:SERVER_GUIDE.policy_version,access_token:token,expires_at:created+3600,message:'仅供本次会话使用，命令/文件/结果接口需携带 access_token，不要分享或复述令牌。'};
+}
+async function requireGrant(owner:string,token:string){
+  if(!hex.test(token||''))throw Error('rules_acceptance_required');
+  const hash=await sha(token);
+  const row=await db().prepare('SELECT policy_sha256,expires_at FROM rules_sessions WHERE actor_hash=? AND grant_hash=? AND accepted_at IS NOT NULL').bind(owner,hash).first<any>();
+  if(!row||row.expires_at<=now())throw Error('rules_acceptance_required');
+  if(row.policy_sha256!==SERVER_GUIDE.policy_sha256)throw Error('rules_version_changed');
+  return hash;
+}
 export async function controlTool(request:Request,name:string,args:unknown) {
   const owner=await actor(request);const normalized=normalize(name,args);
+  const grant=await requireGrant(owner,normalized.access_token);
   if(name==='get_server_job_result') {
     const row=await db().prepare('SELECT job_id,status,result_json,created_at,expires_at FROM control_jobs WHERE job_id=? AND actor_hash=?').bind(normalized.job_id,owner).first<any>();
     if(!row)throw Error('job_not_found');
-    return {...row,status:row.status==='pending'&&row.expires_at<now()?'expired':row.status==='leased'&&row.expires_at+150<now()?'uncertain':row.status,result:row.result_json?JSON.parse(row.result_json):null,result_json:undefined};
+    return {...row,status:row.status==='pending'&&row.expires_at<now()?'expired':row.status==='leased'&&row.expires_at+150<now()?'uncertain':row.status,result:row.result_json?JSON.parse(row.result_json):null,result_json:undefined,
+      ...(row.status==='rejected'&&!row.result_json?{message:'当前规则版本或会话接受已失效，待执行任务已被拒绝，未交给执行器。请重新阅读并接受规则后核查任务。'}:{})};
   }
   const {operation,payload,request_key}=normalized;
   if(!env.MIO_CONTROL_SECRET)throw Error('control_not_configured');
@@ -24,7 +51,7 @@ export async function controlTool(request:Request,name:string,args:unknown) {
   await db().prepare("UPDATE control_jobs SET status='uncertain',finished_at=? WHERE status='leased' AND expires_at<?").bind(now(),now()-150).run();
   await db().prepare("DELETE FROM control_jobs WHERE status NOT IN ('pending','leased') AND finished_at < ?").bind(now()-86400).run();
   const id=crypto.randomUUID(),created=now();
-  await db().prepare("INSERT OR IGNORE INTO control_jobs (job_id,actor_hash,request_key,operation,payload_json,payload_sha256,status,created_at,expires_at) SELECT ?,?,?,?,?,?,'pending',?,? WHERE (SELECT count(*) FROM control_jobs WHERE actor_hash=? AND status IN ('pending','leased') AND expires_at>?) < 10").bind(id,owner,request_key,operation,payload_json,hash,created,created+180,owner,created).run();
+  await db().prepare("INSERT OR IGNORE INTO control_jobs (job_id,actor_hash,request_key,operation,payload_json,payload_sha256,status,created_at,expires_at,rules_grant_hash) SELECT ?,?,?,?,?,?,'pending',?,?,? WHERE (SELECT count(*) FROM control_jobs WHERE actor_hash=? AND status IN ('pending','leased') AND expires_at>?) < 10").bind(id,owner,request_key,operation,payload_json,hash,created,created+180,grant,owner,created).run();
   row=await db().prepare('SELECT job_id,payload_sha256,status FROM control_jobs WHERE actor_hash=? AND request_key=?').bind(owner,request_key).first<any>();
   if(!row)throw Error('queue_full');if(row.payload_sha256!==hash)throw Error('request_key_conflict');
   return {...row,message:'任务已排队；请用 get_server_job_result 确认真实结果。'};
@@ -47,8 +74,10 @@ export async function machine(request:Request,kind:'poll'|'ack') {
       response={schema_version:1,server_id:b.server_id,nonce:b.nonce,accepted:updated.meta.changes===1||prior?.result_json===result_json};
     } else {
       await db().prepare("UPDATE control_jobs SET status='expired',finished_at=? WHERE status='pending' AND expires_at<?").bind(now(),now()).run();
+      // Check again at dispatch: legacy, expired, or previous-policy grants cannot run.
+      await db().prepare("UPDATE control_jobs SET status='rejected',finished_at=? WHERE status='pending' AND NOT EXISTS (SELECT 1 FROM rules_sessions s WHERE s.grant_hash=control_jobs.rules_grant_hash AND s.actor_hash=control_jobs.actor_hash AND s.policy_sha256=? AND s.accepted_at IS NOT NULL AND s.expires_at>?)").bind(now(),SERVER_GUIDE.policy_sha256,now()).run();
       const token=(await sha(crypto.randomUUID()+crypto.randomUUID()));
-      const row=await db().prepare("UPDATE control_jobs SET status='leased',lease_token=? WHERE job_id=(SELECT job_id FROM control_jobs WHERE status='pending' AND expires_at>=? ORDER BY created_at,job_id LIMIT 1) AND status='pending' RETURNING job_id,request_key,operation,payload_json,payload_sha256,created_at,expires_at,lease_token").bind(token,now()).first<any>();
+      const row=await db().prepare("UPDATE control_jobs SET status='leased',lease_token=? WHERE job_id=(SELECT j.job_id FROM control_jobs j WHERE j.status='pending' AND j.expires_at>=? AND EXISTS (SELECT 1 FROM rules_sessions s WHERE s.grant_hash=j.rules_grant_hash AND s.actor_hash=j.actor_hash AND s.policy_sha256=? AND s.accepted_at IS NOT NULL AND s.expires_at>?) ORDER BY j.created_at,j.job_id LIMIT 1) AND status='pending' RETURNING job_id,request_key,operation,payload_json,payload_sha256,created_at,expires_at,lease_token").bind(token,now(),SERVER_GUIDE.policy_sha256,now()).first<any>();
       response={schema_version:1,server_id:b.server_id,nonce:b.nonce,job:row?{...row,payload:JSON.parse(row.payload_json),payload_json:undefined}:null};
     }
     const body=JSON.stringify(response);

@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {normalize,canonical,sha,sign,verify,validateResult} from '../lib/control-protocol.mjs';
+const access_token='a'.repeat(64);
 test('default commands cannot silently request root; unknown fields rejected',()=>{
-  assert.deepEqual(normalize('execute_server_command',{command:'id',request_key:'a'.repeat(16)}).payload,{command:'id',cwd:'/home/admin',timeout_seconds:30,as_root:false});
-  for(const extra of [{as_root:'true'},{sudo:true},{timeout_seconds:121},{cwd:'relative'},{command:'\0'}])assert.throws(()=>normalize('execute_server_command',{command:'id',request_key:'a'.repeat(16),...extra}));
+  assert.deepEqual(normalize('execute_server_command',{access_token,command:'id',request_key:'a'.repeat(16)}).payload,{command:'id',cwd:'/home/admin',timeout_seconds:30,as_root:false});
+  for(const extra of [{as_root:'true'},{sudo:true},{timeout_seconds:121},{cwd:'relative'},{command:'\0'}])assert.throws(()=>normalize('execute_server_command',{access_token,command:'id',request_key:'a'.repeat(16),...extra}));
 });
 test('write requires optimistic hash and bounded UTF-8',()=>{
-  const a={path:'/tmp/test',request_key:'b'.repeat(16),content:'中文',expected_sha256:'absent'};
+  const a={access_token,path:'/tmp/test',request_key:'b'.repeat(16),content:'中文',expected_sha256:'absent'};
   assert.equal(normalize('write_server_file',a).payload.as_root,false);
   for(const extra of [{content:'中'.repeat(12000)},{expected_sha256:'bad'},{content:'\ud800'},{mode:'0777'}])assert.throws(()=>normalize('write_server_file',{...a,...extra}));
 });

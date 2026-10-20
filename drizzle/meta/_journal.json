@@ -15,6 +15,13 @@
       "when": 1792503889329,
       "tag": "0001_large_devos",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1792512120652,
+      "tag": "0002_cynical_shriek",
+      "breakpoints": true
     }
   ]
 }
