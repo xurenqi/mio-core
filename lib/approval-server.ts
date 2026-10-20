@@ -54,7 +54,8 @@ export async function inspectReceipt(job:any,result:any){
     const expected=await sha(payload.content);
     const data=result.data;
     const backupRoot=payload.as_root?'/var/lib/mio-core-control/backups/':'/home/admin/.local/state/mio-core-control/backups/';
-    issue=!data||data.path!==payload.path||data.sha256!==expected||data.created!==(payload.expected_sha256==='absent')||(payload.expected_sha256!=='absent'&&!(typeof data.backup_path==='string'&&new RegExp('^'+backupRoot+'[0-9a-f-]{36}\\.bak$').test(data.backup_path)));
+    const validBackup=typeof data?.backup_path==='string'&&data.backup_path.startsWith(backupRoot)&&data.backup_path.endsWith('.bak')&&uuid.test(data.backup_path.slice(backupRoot.length,-4));
+    issue=!data||data.path!==payload.path||data.sha256!==expected||data.created!==(payload.expected_sha256==='absent')||(payload.expected_sha256!=='absent'&&!validBackup);
   }
   const mutating=job.requires_approval&&!(job.operation==='read_file')&&!job.is_doc_repair;
   if(mutating||issue){

@@ -46,7 +46,7 @@ export async function controlTool(request:Request,name:string,args:unknown) {
     return {...row,status:['pending','awaiting_approval'].includes(row.status)&&row.expires_at<now()?'expired':row.status==='leased'&&row.expires_at+150<now()?'uncertain':row.status,result:row.result_json?JSON.parse(row.result_json):null,result_json:undefined,
       behavior:behavior?{paused:Boolean(behavior.paused),documentation_required:!behavior.context_verified||!behavior.changelog_verified}:null,
       ...(row.status==='awaiting_approval'?{approval_url:SITE_ORIGIN+'/approvals',message:'等待所有者在控制中心核对并批准；AI 不得自行批准。'}:{}),
-      ...(row.status==='rejected'&&!row.result_json?{message:'当前规则版本或会话接受已失效，待执行任务已被拒绝，未交给执行器。请重新阅读并接受规则后核查任务。'}:{})};
+      ...(row.status==='rejected'&&!row.result_json?{message:'任务被所有者或规则门禁拒绝，未交给执行器。请核查审批与规则状态。'}:{})};
   }
   const {operation,payload,request_key}=normalized;
   if(!env.MIO_CONTROL_SECRET)throw Error('control_not_configured');
