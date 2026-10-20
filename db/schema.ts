@@ -1,7 +1,13 @@
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, uniqueIndex } from "drizzle-orm/sqlite-core";
 export const latestSnapshots = sqliteTable("latest_snapshots", {
   serverId: text("server_id").primaryKey(),
   snapshotJson: text("snapshot_json").notNull(),
   collectedAt: text("collected_at").notNull(),
   receivedAt: integer("received_at").notNull(),
 });
+export const controlJobs = sqliteTable('control_jobs', {
+  jobId:text('job_id').primaryKey(),actorHash:text('actor_hash').notNull(),requestKey:text('request_key').notNull(),
+  operation:text('operation').notNull(),payloadJson:text('payload_json').notNull(),payloadSha256:text('payload_sha256').notNull(),
+  status:text('status').notNull(),createdAt:integer('created_at').notNull(),expiresAt:integer('expires_at').notNull(),
+  leaseToken:text('lease_token'),resultJson:text('result_json'),finishedAt:integer('finished_at'),
+},(table)=>[uniqueIndex('control_actor_request').on(table.actorHash,table.requestKey)]);

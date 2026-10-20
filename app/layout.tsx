@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Mio Core 控制中心",
-  description: "个人云服务器的私有只读状态入口。",
+  description: "个人云服务器的私人状态与命令控制中心。",
   icons: {
     icon: "/favicon.svg",
     shortcut: "/favicon.svg",

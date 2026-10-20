@@ -7,9 +7,9 @@ export function authorize(request: Request) {
   // Dispatch owns OAuth and strips caller-supplied identity. Keep owner-only access.
   return hasUserIdentity(request.headers);
 }
-export async function readBody(request: Request) {
+export async function readBody(request: Request, limit = MAX_BODY_BYTES) {
   const length = request.headers.get("content-length");
-  if (length && Number(length) > MAX_BODY_BYTES) throw new Error("body_too_large");
+  if (length && Number(length) > limit) throw new Error("body_too_large");
   const reader = request.body?.getReader();
   if (!reader) throw new Error("body_missing");
   const chunks: Uint8Array[] = [];
@@ -18,7 +18,7 @@ export async function readBody(request: Request) {
     const {done, value} = await reader.read();
     if (done) break;
     size += value.byteLength;
-    if (size > MAX_BODY_BYTES) {await reader.cancel(); throw new Error("body_too_large");}
+    if (size > limit) {await reader.cancel(); throw new Error("body_too_large");}
     chunks.push(value);
   }
   const raw = new Uint8Array(size);

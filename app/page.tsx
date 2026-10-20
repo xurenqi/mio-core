@@ -36,12 +36,12 @@ export default async function Home() {
   return <main className="mx-auto min-h-screen max-w-4xl px-5 py-9 sm:px-10 sm:py-14">
     <header className="mb-10 flex items-center justify-between gap-3">
       <a href="/" className="text-lg font-semibold tracking-tight">Mio Core<span className="ml-2 text-sm font-normal text-slate-500">控制中心</span></a>
-      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">只读入口</span>
+      <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">私人控制中心</span>
     </header>
     <section className="mb-8">
       <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-slate-500">Singapore · Ubuntu</p>
       <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">维护进度，随时可查。</h1>
-      <p className="mt-3 max-w-xl text-sm leading-7 text-slate-600">查看清理计划、最近执行结果和服务器状态。服务器自动上报，电脑关闭后仍能更新。</p>
+      <p className="mt-3 max-w-xl text-sm leading-7 text-slate-600">查看清理计划、最近执行结果和服务器状态。在手机 ChatGPT 中选择 Mio Core 插件，即可请求执行命令或编辑文件。服务器独立运行，电脑关闭后仍可使用。</p>
     </section>
     <div className={`mb-5 rounded-2xl border p-5 ${stale || !snapshot ? "border-amber-200 bg-amber-50" : "border-slate-200 bg-white"}`}>
       <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm font-medium">{!snapshot ? "等待服务器连接" : stale ? "数据已过期，请勿当成实时状态" : "最近一次状态已收到"}</p>

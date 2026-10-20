@@ -3,5 +3,7 @@ declare namespace Cloudflare {
     DB?: D1Database;
     BUCKET?: R2Bucket;
     MIO_INGEST_SECRET?: string;
+    MIO_CONTROL_SECRET?: string;
+    MIO_CONTROL_OWNER_EMAIL?: string;
   }
 }
