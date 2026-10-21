@@ -1,0 +1,11 @@
+# 控制中心 · 电路工坊
+
+最后更新：2026-10-22（Asia/Singapore，UTC+08:00）。
+
+所有者入口 `/workbench`；首页链接“电路工坊”。沿用现有私人 Site，不另建应用、不扩展访问权限，不改变审批策略。
+
+页面容纳同源 `public/schematic/index.html`。所有运行时、标准库、Python 源码、示例、UI 均同源加载。Web Worker 中运行 Pyodide 314.0.7 和原仿真引擎，不向 VPS 排队每次按钮操作，不向服务器发送电路内容，不新增 VPS 服务和端口。关闭页面停止 Worker；无自动保存，工程应主动导出。
+
+来源在 `../mio-schematic/workbench/`，通过 `sync_browser.py` 同步资产。`python-sources.json` 不含执行器、SSH 或密钥；仅包含五份绘图/仿真源码。`runtime-provenance.json` 记录官方发行包完整性与文件哈希，`source-provenance.json` 记录 Python 源码哈希。
+
+验证包括控制中心 37 项回归、TypeScript、本机 7 项及 36 组 Python/WebAssembly 完整结果对比。实际部署与 UI 状态以 `../deployment/schematic-workbench-20261022/` 回执为准。

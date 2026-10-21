@@ -39,6 +39,7 @@ export default async function Home() {
       <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">私人控制中心</span>
     </header>
     <a href="/approvals" className="mb-6 flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-5 text-sm font-medium">修改审批<span className="text-slate-500">查看 AI 的修改申请 →</span></a>
+    <a href="/workbench" className="mb-6 flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-sm font-medium">电路工坊 · Mio Schematic<span className="text-emerald-700">画电路、操作按钮、运行仿真 →</span></a>
     <section className="mb-8">
       <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-slate-500">Singapore · Ubuntu</p>
       <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">维护进度，随时可查。</h1>
