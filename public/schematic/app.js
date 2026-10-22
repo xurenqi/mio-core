@@ -1,14 +1,14 @@
 'use strict';
 const $=id=>document.getElementById(id),copy=x=>JSON.parse(JSON.stringify(x));
 let model,draft,events=[],time=0,end=0,last=null,examples=[],running=false,timer=null,busy=false,zoom=1,mode='visual';
-let loading=false,svgMarkup=null,traceMarkup=null;
+let loading=false,svgMarkup=null,traceMarkup=null,runGeneration=0;
 const inputViews=new Map(),relayViews=new Map(),deferred=[];
 const session=document.querySelector('meta[name="mio-session"]').content;
 function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 function button(text,fn){const e=el('button',text);e.type='button';e.onclick=fn;return e;}
 function text(node,value){value=String(value);if(node.textContent!==value)node.textContent=value;}
 function error(message=''){text($('error'),message);if($('error').hidden!==!message)$('error').hidden=!message;}
-function stop(){running=false;clearTimeout(timer);$('run').textContent='▶ 连续运行';$('run-state').textContent='已暂停';}
+function stop(){running=false;runGeneration++;clearTimeout(timer);$('run').textContent='▶ 连续运行';$('run-state').textContent='已暂停';}
 function lock(value){
   busy=value;const disabled=loading||!model;
   // Simulation ticks are serialized by busy; they do not restyle the controls.
@@ -60,9 +60,9 @@ async function input(id,pressed){
   const next=events.filter(e=>e.time_us<=time);next.push({time_us:target,device:id,pressed});
   if(await advance(target,next)){end=target;$('time').max=end;}
 }
-async function tick(){
-  if(!running)return;if(busy){timer=setTimeout(tick,100);return;}const target=Math.min(time+Math.round(100000*Number($('rate').value)),60000000);
-  const ok=await advance(target);if(!ok||target===60000000){stop();return;}if(running)timer=setTimeout(tick,100);
+async function tick(generation=runGeneration){
+  if(!running||generation!==runGeneration)return;if(busy){timer=setTimeout(()=>tick(generation),100);return;}const target=Math.min(time+Math.round(100000*Number($('rate').value)),60000000);
+  const ok=await advance(target);if(generation!==runGeneration)return;if(!ok||target===60000000){stop();return;}if(running)timer=setTimeout(()=>tick(generation),100);
 }
 async function loadModel(value){
   stop();if(busy){deferred.push(()=>loadModel(value));return;}loading=true;lock(true);error();try{const data=await request(value,[],0);model=copy(value);draft=copy(value);events=[];time=end=0;show(data);renderEditor();$('model').value=JSON.stringify(draft,null,2);}catch(e){error('工程未载入：'+e.message);}finally{loading=false;lock(false);}
