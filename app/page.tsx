@@ -71,8 +71,17 @@ export default async function Home() {
       <p className="mt-4 text-xs leading-6 text-slate-500">仅展示最近一次结果。没有记录的项目显示为未知。</p>
     </section>
     <section className="grid gap-4 sm:grid-cols-3">
-      {[["磁盘可用", size(snapshot?.system?.disk_free_bytes)], ["内存可用", size(snapshot?.system?.memory_available_bytes)], ["代理与 DNS", module?.active_state === "active" && module?.sub_state === "running" ? "运行中" : module?.active_state ?? "未知"]].map(([label, value]) =>
+      {[["磁盘可用", size(snapshot?.system?.disk_free_bytes)], ["物理内存可用", size(snapshot?.system?.memory_available_bytes)], ["代理与 DNS", module?.active_state === "active" && module?.sub_state === "running" ? "运行中" : module?.active_state ?? "未知"]].map(([label, value]) =>
         <div key={label} className="rounded-2xl border border-slate-200 bg-white p-5"><p className="text-xs text-slate-500">{label}</p><p className="mt-3 text-2xl font-semibold tracking-tight">{value}</p></div>)}
+    </section>
+    <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6" aria-label="Swap 交换空间">
+      <h2 className="text-base font-semibold">Swap 交换空间</h2>
+      <dl className="mt-4 grid gap-4 sm:grid-cols-3">{[
+        ["总量", snapshot?.system?.swap_total_bytes],
+        ["已用", snapshot?.system?.swap_total_bytes != null && snapshot?.system?.swap_free_bytes != null ? snapshot.system.swap_total_bytes - snapshot.system.swap_free_bytes : null],
+        ["可用", snapshot?.system?.swap_free_bytes],
+      ].map(([label, bytes]) => <div key={String(label)}><dt className="text-xs text-slate-500">{label}</dt><dd className="mt-2 text-xl font-semibold">{size(bytes as number | null | undefined)}</dd></div>)}</dl>
+      <p className="mt-4 text-xs leading-6 text-slate-500">Swap 使用磁盘缓解内存压力，速度慢于物理内存。数据随服务器采样更新；未上报时显示未知。</p>
     </section>
     <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6"><h2 className="text-base font-semibold">网络观察</h2>
       <dl className="mt-4 divide-y divide-slate-100 text-sm">{probes.map(([label, value]) => <div key={label} className="flex justify-between gap-4 py-3"><dt className="text-slate-600">{label}</dt><dd className="font-medium">{probe(value)}</dd></div>)}</dl>

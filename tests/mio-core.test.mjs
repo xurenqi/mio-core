@@ -135,3 +135,15 @@ test("missing and stale reports never imply current service health", () => {
   assert.equal(result.status, "stale_snapshot");
   assert.equal(result.read_only, true);
 });
+
+test("swap accepts old reporters, zero and valid metrics; rejects malformed metrics", () => {
+  validateSnapshot(fixture());
+  for (const [total, free] of [[0,0], [2147483648, 2140000000], [null,null]]) {
+    const v=fixture(); Object.assign(v.system,{swap_total_bytes:total,swap_free_bytes:free});
+    assert.equal(validateSnapshot(v).system.swap_total_bytes,total);
+  }
+  for (const fields of [{swap_total_bytes:1}, {swap_total_bytes:1,swap_free_bytes:2},
+    {swap_total_bytes:-1,swap_free_bytes:0}, {swap_total_bytes:"2",swap_free_bytes:0}]) {
+    const v=fixture(); Object.assign(v.system,fields); assert.throws(()=>validateSnapshot(v));
+  }
+});
