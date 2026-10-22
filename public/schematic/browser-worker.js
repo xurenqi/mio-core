@@ -1,7 +1,8 @@
 import {loadPyodide} from './runtime/pyodide.mjs';
+import createPyodideModule from './runtime/engine-factory.js';
 let python;
 const ready=(async()=>{
-  python=await loadPyodide({indexURL:new URL('./runtime/',import.meta.url).href});
+  python=await loadPyodide({indexURL:new URL('./runtime/',import.meta.url).href,createPyodideModule});
   const response=await fetch(new URL('./python-sources.json',import.meta.url));
   if(!response.ok)throw Error('仿真源码载入失败');
   const bundle=await response.json();

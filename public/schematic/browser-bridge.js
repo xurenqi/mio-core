@@ -1,6 +1,6 @@
 // Only fixed simulation calls; user JSON is data, never executable Python.
 (()=>{
-  const worker=new Worker('./browser-worker.js',{type:'module'}),pending=new Map();let sequence=0,failed=false;
+  const worker=new Worker('./browser-worker.js?loader=2',{type:'module'}),pending=new Map();let sequence=0,failed=false;
   function fail(message){failed=true;worker.terminate();for(const p of pending.values()){clearTimeout(p.timer);p.reject(Error(message));}pending.clear();}
   worker.onerror=()=>fail('浏览器仿真内核启动失败，请刷新重试。');
   worker.onmessage=({data})=>{const p=pending.get(data.id);if(!p)return;pending.delete(data.id);clearTimeout(p.timer);data.error?p.reject(Error(data.error)):p.resolve(data.result);};

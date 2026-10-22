@@ -2,6 +2,8 @@
 
 最后更新：2026-10-22（Asia/Singapore，UTC+08:00）。
 
+2026-10-22 加载修复：用户手机报告动态导入 `pyodide.asm.mjs` 失败，线上只读探测确认 `pyodide.mjs` 为 200、正确 JavaScript 类型且哈希一致，但主工厂模块请求超时。改用同字节 `engine-factory.js` 显式模块导入，再通过 `createPyodideModule` 参数传给 Pyodide，避免运行时生成原动态路径；未修改第三方代码或放宽访问权限。Worker 入口加版本查询避免旧缓存。线上修复结论以新发布回执及资源哈希核验为准，不能仅据本地 36 组通过认定手机已修复。
+
 所有者入口 `/workbench`；首页链接“电路工坊”。沿用现有私人 Site，不另建应用、不扩展访问权限，不改变审批策略。
 
 页面容纳同源 `public/schematic/index.html`。所有运行时、标准库、Python 源码、示例、UI 均同源加载。Web Worker 中运行 Pyodide 314.0.7 和原仿真引擎，不向 VPS 排队每次按钮操作，不向服务器发送电路内容，不新增 VPS 服务和端口。关闭页面停止 Worker；无自动保存，工程应主动导出。

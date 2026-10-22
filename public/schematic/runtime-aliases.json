@@ -1,0 +1,7 @@
+{
+  "engine-factory.js": {
+    "source": "pyodide.asm.mjs",
+    "sha256": "f7cdc8ece80678ceb712f8e65ebe6d3a83203a180c399865f49612a051693635",
+    "unchanged_vendor_bytes": true
+  }
+}
