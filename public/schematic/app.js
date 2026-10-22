@@ -1,51 +1,71 @@
 'use strict';
 const $=id=>document.getElementById(id),copy=x=>JSON.parse(JSON.stringify(x));
 let model,draft,events=[],time=0,end=0,last=null,examples=[],running=false,timer=null,busy=false,zoom=1,mode='visual';
+let loading=false,svgMarkup=null,traceMarkup=null;
+const inputViews=new Map(),relayViews=new Map(),deferred=[];
 const session=document.querySelector('meta[name="mio-session"]').content;
 function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
 function button(text,fn){const e=el('button',text);e.type='button';e.onclick=fn;return e;}
-function error(message=''){$('error').textContent=message;$('error').hidden=!message;}
+function text(node,value){value=String(value);if(node.textContent!==value)node.textContent=value;}
+function error(message=''){text($('error'),message);if($('error').hidden!==!message)$('error').hidden=!message;}
 function stop(){running=false;clearTimeout(timer);$('run').textContent='▶ 连续运行';$('run-state').textContent='已暂停';}
-function lock(value){busy=value;for(const id of ['run','step','reset','apply','load','import'])$(id).disabled=value;for(const b of $('inputs').querySelectorAll('button'))b.disabled=value;}
+function lock(value){
+  busy=value;const disabled=loading||!model;
+  // Simulation ticks are serialized by busy; they do not restyle the controls.
+  for(const id of ['run','step','reset','apply','load','import'])if($(id).disabled!==disabled)$(id).disabled=disabled;
+  for(const b of $('inputs').querySelectorAll('button'))if(b.disabled!==disabled)b.disabled=disabled;
+  if(!value)queueMicrotask(()=>{if(!busy)deferred.shift()?.();});
+}
+function pauseAndRun(action){stop();if(busy)deferred.push(action);else action();}
 async function request(nextModel,nextEvents,nextTime){
   if(window.mioEngine)return window.mioEngine.simulate({model:nextModel,events:nextEvents,time_us:nextTime});
   const response=await fetch('/api/simulate',{method:'POST',headers:{'Content-Type':'application/json','X-Mio-Session':session},body:JSON.stringify({model:nextModel,events:nextEvents,time_us:nextTime})});
   const data=await response.json();if(!response.ok)throw Error(data.error||'仿真请求失败');return data;
 }
 function show(data){
-  last=data;$('clock').textContent=(time/1000).toFixed(3);$('time').max=end;$('time').value=time;$('time-label').textContent=(time/1000).toFixed(1)+' ms';
+  last=data;text($('clock'),(time/1000).toFixed(3));$('time').max=end;$('time').value=time;text($('time-label'),(time/1000).toFixed(1)+' ms');
   // SVG is generated solely by the validated Python renderer, which XML-escapes labels.
-  $('canvas').innerHTML=data.svg;const svg=$('canvas').querySelector('svg');svg.style.width=(100*zoom)+'%';
+  if(svgMarkup!==data.svg){$('canvas').innerHTML=data.svg;svgMarkup=data.svg;$('canvas').querySelector('svg').style.width=(100*zoom)+'%';}
+  const svg=$('canvas').querySelector('svg');
   for(const c of svg.querySelectorAll('[data-contact]'))c.classList.toggle('closed',!!data.snapshot.contacts[c.dataset.contact]);
   for(const c of svg.querySelectorAll('[data-coil]'))c.classList.toggle('energized',!!data.snapshot.relays[c.dataset.coil]?.coil);
-  $('inputs').replaceChildren();for(const [id,pressed]of Object.entries(data.snapshot.inputs)){
-    const b=button('',()=>input(id,!pressed));b.className='inputbutton'+(pressed?' pressed':'');b.setAttribute('aria-pressed',pressed);b.append(el('b',id),el('span',pressed?'已按下 · 点击松开':'已松开 · 点击按下'));$('inputs').append(b);
+  for(const [id,view]of inputViews)if(!(id in data.snapshot.inputs)){view.button.remove();inputViews.delete(id);}
+  for(const [id,pressed]of Object.entries(data.snapshot.inputs)){
+    if(!inputViews.has(id)){const b=button('',()=>input(id)),label=el('span');b.className='inputbutton';b.append(el('b',id),label);$('inputs').append(b);inputViews.set(id,{button:b,label});}
+    const view=inputViews.get(id);view.button.classList.toggle('pressed',pressed);if(view.button.getAttribute('aria-pressed')!==String(pressed))view.button.setAttribute('aria-pressed',pressed);text(view.label,pressed?'已按下 · 点击松开':'已松开 · 点击按下');
   }
-  $('relays').replaceChildren();for(const [id,r]of Object.entries(data.snapshot.relays)){
-    const row=el('div',undefined,'relay'),lamps=el('span');row.append(el('b',id));for(const [on,label,cls]of [[r.coil,r.coil?'得电':'失电','on'],[r.pulled,r.pulled?'吸合':'释放','pulled']]){const item=el('span');item.append(el('i',undefined,'lamp '+(on?cls:'')),el('span',label));lamps.append(item);}row.append(lamps);$('relays').append(row);
+  for(const [id,view]of relayViews)if(!(id in data.snapshot.relays)){view.row.remove();relayViews.delete(id);}
+  for(const [id,r]of Object.entries(data.snapshot.relays)){
+    if(!relayViews.has(id)){
+      const row=el('div',undefined,'relay'),lamps=el('span'),states=[];row.append(el('b',id));
+      for(let i=0;i<2;i++){const item=el('span'),lamp=el('i',undefined,'lamp'),label=el('span');item.append(lamp,label);lamps.append(item);states.push({lamp,label});}
+      row.append(lamps);$('relays').append(row);relayViews.set(id,{row,states});
+    }
+    const view=relayViews.get(id);for(const [i,on,label,cls]of [[0,r.coil,r.coil?'得电':'失电','on'],[1,r.pulled,r.pulled?'吸合':'释放','pulled']]){view.states[i].lamp.classList.toggle(cls,on);text(view.states[i].label,label);}
   }
-  $('pending').textContent=`待处理事件 ${data.snapshot.pending_events} · 输入 ${events.length}/500`;
-  $('trace').replaceChildren();for(const t of data.trace.slice(-150).reverse()){
+  text($('pending'),`待处理事件 ${data.snapshot.pending_events} · 输入 ${events.length}/500`);
+  const traceKey=JSON.stringify(data.trace);
+  if(traceMarkup!==traceKey){traceMarkup=traceKey;$('trace').replaceChildren();for(const t of data.trace.slice(-150).reverse()){
     const tr=el('tr');for(const value of [(t.time_us/1000).toFixed(3),({input:'按钮',coil_voltage:'线圈',armature_state:'衔铁',contact_state:'继电器状态',contact_transition:'触点'})[t.event]||t.event,t.device,t.to?'ON / 通':'OFF / 断'])tr.append(el('td',value));$('trace').append(tr);
-  }$('empty').hidden=!!data.trace.length;$('diagnostics').textContent=data.diagnostics.length?'诊断：'+JSON.stringify(data.diagnostics):'无互锁诊断。日志表显示最近 150 项，导出保留完整记录。';
+  }}$('empty').hidden=!!data.trace.length;text($('diagnostics'),data.diagnostics.length?'诊断：'+JSON.stringify(data.diagnostics):'无互锁诊断。日志表显示最近 150 项，导出保留完整记录。');
 }
 async function advance(target,nextEvents=events){
   if(busy)return false;lock(true);error();try{
     const data=await request(model,nextEvents.filter(e=>e.time_us<=target),target);events=copy(nextEvents);time=target;end=Math.max(end,time);show(data);return true;
-  }catch(e){stop();error('未应用：'+e.message);return false;}finally{lock(false);}
+  }catch(e){deferred.length=0;stop();error('未应用：'+e.message);return false;}finally{lock(false);}
 }
 async function input(id,pressed){
-  if(busy)return;const target=Math.min(time+1,60000000);
+  if(busy){deferred.push(()=>input(id,pressed));return;}if(pressed===undefined)pressed=!last.snapshot.inputs[id];const target=Math.min(time+1,60000000);
   // Editing history explicitly forks it: future inputs after the scrub position are discarded.
   const next=events.filter(e=>e.time_us<=time);next.push({time_us:target,device:id,pressed});
   if(await advance(target,next)){end=target;$('time').max=end;}
 }
 async function tick(){
-  if(!running)return;const target=Math.min(time+Math.round(100000*Number($('rate').value)),60000000);
-  const ok=await advance(target);if(!ok||target===60000000){stop();return;}timer=setTimeout(tick,100);
+  if(!running)return;if(busy){timer=setTimeout(tick,100);return;}const target=Math.min(time+Math.round(100000*Number($('rate').value)),60000000);
+  const ok=await advance(target);if(!ok||target===60000000){stop();return;}if(running)timer=setTimeout(tick,100);
 }
 async function loadModel(value){
-  if(busy)return;stop();lock(true);error();try{const data=await request(value,[],0);model=copy(value);draft=copy(value);events=[];time=end=0;show(data);renderEditor();$('model').value=JSON.stringify(draft,null,2);}catch(e){error('工程未载入：'+e.message);}finally{lock(false);}
+  stop();if(busy){deferred.push(()=>loadModel(value));return;}loading=true;lock(true);error();try{const data=await request(value,[],0);model=copy(value);draft=copy(value);events=[];time=end=0;show(data);renderEditor();$('model').value=JSON.stringify(draft,null,2);}catch(e){error('工程未载入：'+e.message);}finally{loading=false;lock(false);}
 }
 function select(options,value,change){const s=el('select');for(const [id,label]of options){const o=el('option',label);o.value=id;s.append(o);}s.value=value;s.onchange=()=>change(s.value);return s;}
 function renderEditor(){
@@ -79,8 +99,8 @@ function addDevice(kind){
 }
 function download(name,body,type){const url=URL.createObjectURL(new Blob([body],{type})),a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}
 $('run').onclick=()=>{if(running)stop();else{running=true;$('run').textContent='Ⅱ 暂停';$('run-state').textContent='运行中';tick();}};
-$('step').onclick=()=>{stop();advance(Math.min(time+10000,60000000));};$('reset').onclick=()=>loadModel(model);
-$('time').onchange=()=>{stop();advance(Number($('time').value));};
+$('step').onclick=()=>pauseAndRun(()=>advance(Math.min(time+10000,60000000)));$('reset').onclick=()=>loadModel(model);
+$('time').onchange=()=>{const target=Number($('time').value);pauseAndRun(()=>advance(target));};
 $('load').onclick=()=>loadModel(examples.find(e=>e.id===$('example').value).model);
 $('apply').onclick=()=>{try{loadModel(mode==='json'?JSON.parse($('model').value):draft);}catch(e){error('JSON 格式错误：'+e.message);}};
 $('visual-tab').onclick=()=>{if(mode==='json'){try{draft=JSON.parse($('model').value);renderEditor();}catch(e){error('无法切换，请先修正 JSON：'+e.message);return;}}mode='visual';$('visual').hidden=false;$('json-panel').hidden=true;$('visual-tab').setAttribute('aria-pressed','true');$('json-tab').setAttribute('aria-pressed','false');};
