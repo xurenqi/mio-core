@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {DatabaseSync} from 'node:sqlite';
-import {sign} from '../lib/control-protocol.mjs';
+import {sign,verify,sha} from '../lib/control-protocol.mjs';
 import {SERVER_ID} from '../lib/tencent-protocol.mjs';
 const sql=new DatabaseSync(':memory:');
 const db={prepare(q){let values=[];return {bind(...v){values=v;return this},async run(){return {meta:{changes:Number(sql.prepare(q).run(...values).changes)}}},async first(){return sql.prepare(q).get(...values)||null},async all(){return {results:sql.prepare(q).all(...values)}}};}};
@@ -44,4 +44,33 @@ test('read allowlist deduplication and forged agent request',async()=>{
  assert.equal((await api.tencentTool(owner,'execute_tencent_server_command',args)).job_id,job.job_id);
  await assert.rejects(api.tencentTool(owner,'execute_tencent_server_command',{...args,command:'whoami'}));
  assert.equal((await api.tencentMachine(new Request('https://test/api/tencent/agent',{method:'POST',body:'{}'}))).status,401);
+});
+test('reverse command dispatch respects human approval and never repeats a leased job',async()=>{
+ const before=globalThis.fetch;let submits=0;const jobs=new Map();
+ globalThis.__tencentTestEnv.TENCENT_CONNECTION_MODE='reverse-control';
+ globalThis.fetch=async(url,o)=>{
+  const path=new URL(url).pathname,h=o.headers;
+  assert.ok(await verify(secret,'tencent-job-request-v1\n'+o.method+'\n'+path+'\n'+h['x-control-timestamp']+'\n'+h['x-control-nonce']+'\n'+await sha(o.body??''),h['x-control-signature']));
+  let data;
+  if(o.method==='POST'){
+   const job=JSON.parse(o.body);submits++;jobs.set(job.job_id,job);
+   data={server_id:SERVER_ID,job_id:job.job_id,accepted:true};
+  }else{
+   const job=jobs.get(path.slice(6));data={server_id:SERVER_ID,job_id:job.job_id,status:'succeeded',payload_sha256:job.payload_sha256,result:{status:'succeeded',exit_code:0,stdout:'verified',stderr:'',truncated:false,started_at:1,finished_at:2}};
+  }
+  const raw=JSON.stringify(data);return new Response(raw,{headers:{'x-control-signature':await sign(secret,'tencent-job-response-v1\n'+h['x-control-nonce']+'\n'+raw)}});
+ };
+ try{
+  const args={command:'id',request_key:'reverse_read_1234567'};
+  const read=await api.tencentTool(owner,'execute_tencent_server_command',args);assert.equal(read.status,'leased');assert.equal(submits,1);
+  await api.tencentTool(owner,'execute_tencent_server_command',args);assert.equal(submits,1);
+  assert.equal((await api.tencentTool(owner,'get_tencent_server_job_result',{job_id:read.job_id})).status,'succeeded');
+  const mutation=await api.tencentTool(owner,'execute_tencent_server_command',{command:'printf approved',as_root:true,request_key:'reverse_root_1234567',approval_description:'内容：输出测试文字；目的：验证管理员审批；影响：仅输出文字，不修改文件或重启服务。'});
+  assert.equal(mutation.status,'awaiting_approval');assert.equal(submits,1);
+  const row=(await api.tencentApprovalView(owner)).find(r=>r.job_id===mutation.job_id);
+  const form=new URLSearchParams({job_id:row.job_id,csrf:row.csrf,csrf_expires:String(row.csrf_expires),decision:'approve'});
+  await api.tencentDecide(new Request('https://test/api/tencent/approve',{method:'POST',body:form,headers:{'x-test-owner':'owner','origin':'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin','content-type':'application/x-www-form-urlencoded'}}));
+  assert.equal(submits,2);assert.equal(jobs.get(mutation.job_id).approved,true);assert.equal(jobs.get(mutation.job_id).payload.as_root,true);
+  assert.equal((await poll()).response.status,410);
+ }finally{globalThis.fetch=before;delete globalThis.__tencentTestEnv.TENCENT_CONNECTION_MODE;}
 });
