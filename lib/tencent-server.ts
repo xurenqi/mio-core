@@ -1,0 +1,81 @@
+import {env} from 'cloudflare:workers';
+import {actor} from './control-server';
+import {json,readBody} from './mio-server';
+import {canonical,sha,sign,verify,uuid,hex,exact} from './control-protocol.mjs';
+import {sameOriginApproval,validApprovalDescription,SITE_ORIGIN} from './behavior.mjs';
+import {SERVER_ID,tencentArgs} from './tencent-protocol.mjs';
+const now=()=>Math.floor(Date.now()/1000);
+function db(){if(!env.DB)throw Error('storage_unavailable');return env.DB;}
+function secret(){const s=(env as any).TENCENT_CONTROL_SECRET;if(!s)throw Error('tencent_not_configured');return s;}
+async function ready(){
+ await db().prepare(`CREATE TABLE IF NOT EXISTS tencent_jobs (job_id TEXT PRIMARY KEY, actor_hash TEXT NOT NULL, request_key TEXT NOT NULL, payload_json TEXT NOT NULL, payload_sha256 TEXT NOT NULL, description TEXT, status TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, lease_token TEXT, result_json TEXT, UNIQUE(actor_hash,request_key))`).run();
+ await db().prepare(`CREATE TABLE IF NOT EXISTS tencent_snapshot (id TEXT PRIMARY KEY, snapshot_json TEXT NOT NULL, received_at INTEGER NOT NULL)`).run();
+}
+export async function tencentTool(request:Request,name:string,args:any){
+ const owner=await actor(request),a=tencentArgs(name,args);await ready();
+ if(name==='get_tencent_server_status'){
+  const row=await db().prepare('SELECT snapshot_json,received_at FROM tencent_snapshot WHERE id=?').bind(SERVER_ID).first<any>();
+  return {server_id:SERVER_ID,address:'43.142.144.10',...(row?{snapshot:JSON.parse(row.snapshot_json),received_at:row.received_at,age_seconds:now()-row.received_at,stale:now()-row.received_at>90}:{stale:true,status:'not_connected'})};
+ }
+ if(name==='get_tencent_server_job_result'){
+  const row=await db().prepare('SELECT job_id,status,result_json,expires_at FROM tencent_jobs WHERE job_id=? AND actor_hash=?').bind(a.job_id,owner).first<any>();
+  if(!row)throw Error('job_not_found');return {server_id:SERVER_ID,job_id:row.job_id,status:row.status==='leased'&&now()>row.expires_at?'uncertain':['pending','awaiting_approval'].includes(row.status)&&now()>row.expires_at?'expired':row.status,result:row.result_json?JSON.parse(row.result_json):null};
+ }
+ secret();
+ if(a.needsApproval&&!validApprovalDescription(a.description))throw Error('approval_description_required');
+ const payload=canonical(a.payload),hash=await sha(payload);
+ const frame=(row:any)=>({server_id:SERVER_ID,job_id:row.job_id,status:row.status,...(row.status==='awaiting_approval'?{approval_url:SITE_ORIGIN+'/tencent',message:'等待所有者本人批准，AI 不得代点。'}:{message:'已排队，须查询实际结果。'})});
+ let row=await db().prepare('SELECT * FROM tencent_jobs WHERE actor_hash=? AND request_key=?').bind(owner,a.request_key).first<any>();
+ if(row){if(row.payload_sha256!==hash||row.description!==a.description)throw Error('request_key_conflict');return frame(row);}
+ await db().prepare("DELETE FROM tencent_jobs WHERE created_at<? AND status NOT IN ('pending','leased','awaiting_approval')").bind(now()-7*86400).run();
+ await db().prepare("INSERT OR IGNORE INTO tencent_jobs (job_id,actor_hash,request_key,payload_json,payload_sha256,description,status,created_at,expires_at) SELECT ?,?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM tencent_jobs WHERE actor_hash=? AND status IN ('pending','leased','awaiting_approval') AND expires_at>?)<10").bind(crypto.randomUUID(),owner,a.request_key,payload,hash,a.description,a.needsApproval?'awaiting_approval':'pending',now(),now()+(a.needsApproval?900:180),owner,now()).run();
+ row=await db().prepare('SELECT * FROM tencent_jobs WHERE actor_hash=? AND request_key=?').bind(owner,a.request_key).first<any>();
+ if(!row)throw Error('queue_full');if(row.payload_sha256!==hash||row.description!==a.description)throw Error('request_key_conflict');return frame(row);
+}
+export async function tencentMachine(request:Request){
+ let raw;try{raw=await readBody(request,100000);}catch{return json({error:'invalid_body'},400);}
+ const ts=request.headers.get('x-tencent-timestamp')||'';
+ try{
+  if(!/^\d{10}$/.test(ts)||Math.abs(now()-Number(ts))>90||!await verify(secret(),'tencent-request-v1\n'+ts+'\n'+raw,request.headers.get('x-tencent-signature')))return json({error:'unauthorized'},401);
+  const b=JSON.parse(raw);exact(b,['server_id','nonce','snapshot','ack']);
+  if(b.server_id!==SERVER_ID||!uuid.test(b.nonce))throw Error('bad_request');
+  exact(b.snapshot,['collected_at','uptime_seconds','memory_total_bytes','memory_available_bytes','disk_total_bytes','disk_free_bytes','services']);
+  if(!Number.isInteger(b.snapshot.collected_at)||Math.abs(now()-b.snapshot.collected_at)>90)throw Error('bad_snapshot');
+  for(const k of ['uptime_seconds','memory_total_bytes','memory_available_bytes','disk_total_bytes','disk_free_bytes'])if(!Number.isFinite(b.snapshot[k])||b.snapshot[k]<0)throw Error('bad_snapshot');
+  exact(b.snapshot.services,['memory-core','cloudflared','tencent-chatgpt-agent']);
+  if(Object.values(b.snapshot.services).some(v=>!['active','inactive','failed','unknown'].includes(String(v))))throw Error('bad_snapshot');
+  await ready();
+  await db().prepare('INSERT INTO tencent_snapshot(id,snapshot_json,received_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET snapshot_json=excluded.snapshot_json,received_at=excluded.received_at WHERE excluded.received_at>tencent_snapshot.received_at').bind(SERVER_ID,JSON.stringify(b.snapshot),b.snapshot.collected_at).run();
+  let accepted=false;
+  if(b.ack!==null){
+   exact(b.ack,['job_id','lease_token','result']);const r=b.ack.result;
+   exact(r,['status','exit_code','stdout','stderr','truncated','started_at','finished_at']);
+   if(!uuid.test(b.ack.job_id)||!hex.test(b.ack.lease_token)||!['succeeded','failed','timed_out','uncertain','rejected'].includes(r.status)||!(r.exit_code===null||Number.isInteger(r.exit_code))||typeof r.stdout!=='string'||typeof r.stderr!=='string'||new TextEncoder().encode(r.stdout+r.stderr).length>32768||typeof r.truncated!=='boolean'||!Number.isInteger(r.started_at)||!Number.isInteger(r.finished_at)||r.finished_at<r.started_at)throw Error('bad_ack');
+   const res=JSON.stringify(r);
+   await db().prepare("UPDATE tencent_jobs SET status=?,result_json=? WHERE job_id=? AND lease_token=? AND status='leased'").bind(r.status,res,b.ack.job_id,b.ack.lease_token).run();
+   const row=await db().prepare('SELECT result_json FROM tencent_jobs WHERE job_id=? AND lease_token=?').bind(b.ack.job_id,b.ack.lease_token).first<any>();accepted=row?.result_json===res;
+   if(!accepted)throw Error('ack_not_accepted');
+  }
+  await db().prepare("UPDATE tencent_jobs SET status='expired' WHERE status IN ('pending','awaiting_approval') AND expires_at<?").bind(now()).run();
+  const lease=await sha(crypto.randomUUID()+crypto.randomUUID());
+  const job=await db().prepare("UPDATE tencent_jobs SET status='leased',lease_token=?,expires_at=? WHERE job_id=(SELECT job_id FROM tencent_jobs WHERE status='pending' AND expires_at>=? ORDER BY created_at,job_id LIMIT 1) AND status='pending' RETURNING job_id,payload_json,payload_sha256,lease_token").bind(lease,now()+180,now()).first<any>();
+  const body=JSON.stringify({server_id:SERVER_ID,nonce:b.nonce,accepted,job:job?{job_id:job.job_id,payload:JSON.parse(job.payload_json),payload_sha256:job.payload_sha256,lease_token:job.lease_token}:null});
+  return new Response(body,{headers:{'Content-Type':'application/json','Cache-Control':'no-store','x-tencent-signature':await sign(secret(),'tencent-response-v1\n'+b.nonce+'\n'+body)}});
+ }catch{return json({error:'invalid_agent_request'},400);}
+}
+export async function tencentApprovalView(request:Request){
+ const owner=await actor(request);await ready();
+ const rows=await db().prepare("SELECT job_id,payload_json,payload_sha256,description,created_at,expires_at FROM tencent_jobs WHERE actor_hash=? AND status='awaiting_approval' AND expires_at>? ORDER BY created_at LIMIT 10").bind(owner,now()).all<any>();
+ const exp=now()+600;
+ return Promise.all(rows.results.map(async r=>({...r,payload:JSON.parse(r.payload_json),csrf_expires:exp,csrf:await sign(secret(),'tencent-approve-v1\n'+owner+'\n'+r.job_id+'\n'+r.payload_sha256+'\n'+await sha(r.description)+'\n'+exp)})));
+}
+export async function tencentDecide(request:Request){
+ if(!sameOriginApproval(request)||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded'))throw Error('approval_denied');
+ const owner=await actor(request),f=new URLSearchParams(await readBody(request,8192));await ready();
+ const id=f.get('job_id'),decision=f.get('decision'),exp=Number(f.get('csrf_expires'));
+ if(!uuid.test(id||'')||!['approve','reject'].includes(decision||'')||!Number.isInteger(exp)||exp<now()||exp>now()+610)throw Error('approval_denied');
+ const row=await db().prepare("SELECT payload_sha256,description FROM tencent_jobs WHERE job_id=? AND actor_hash=? AND status='awaiting_approval' AND expires_at>?").bind(id,owner,now()).first<any>();
+ if(!row||!validApprovalDescription(row.description)||!await verify(secret(),'tencent-approve-v1\n'+owner+'\n'+id+'\n'+row.payload_sha256+'\n'+await sha(row.description)+'\n'+exp,f.get('csrf')))throw Error('approval_denied');
+ const updated=await db().prepare("UPDATE tencent_jobs SET status=?,expires_at=? WHERE job_id=? AND actor_hash=? AND status='awaiting_approval' AND expires_at>?").bind(decision==='approve'?'pending':'rejected',now()+180,id,owner,now()).run();
+ if(updated.meta.changes!==1)throw Error('approval_already_used');
+}

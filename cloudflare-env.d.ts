@@ -5,6 +5,7 @@ declare namespace Cloudflare {
     MIO_STARPORT_UPLOAD_SECRET?: string;
     MIO_INGEST_SECRET?: string;
     MIO_CONTROL_SECRET?: string;
+    TENCENT_CONTROL_SECRET?: string;
     MIO_CONTROL_OWNER_EMAIL?: string;
   }
 }
