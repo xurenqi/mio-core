@@ -74,3 +74,59 @@ test('reverse command dispatch respects human approval and never repeats a lease
   assert.equal((await poll()).response.status,410);
  }finally{globalThis.fetch=before;delete globalThis.__tencentTestEnv.TENCENT_CONNECTION_MODE;}
 });
+function temporaryRequest(view,extra={}){
+ const body=new URLSearchParams({version:view.version,csrf:view.csrf,csrf_expires:String(view.csrf_expires),decision:'enable',minutes:'30',confirm_all:'yes',...extra});
+ return new Request('https://test/api/tencent/temporary',{method:'POST',body,headers:{'x-test-owner':'owner','origin':'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin','content-type':'application/x-www-form-urlencoded'}});
+}
+test('Tencent temporary authorization is off by default and requires owner, CSRF and explicit valid duration',async()=>{
+ globalThis.__tencentTestEnv.TENCENT_CONNECTION_MODE='reverse-control';
+ const view=await api.tencentTemporaryView(owner);assert.equal(view.temporary,null);
+ for(const extra of [{minutes:'0'},{minutes:'1441'},{minutes:'1.5'},{confirm_all:''},{csrf:'0'.repeat(64)}])await assert.rejects(api.tencentDecideTemporary(temporaryRequest(view,extra)));
+ const cross=temporaryRequest(view);cross.headers.set('origin','https://evil.test');await assert.rejects(api.tencentDecideTemporary(cross));
+ const other=temporaryRequest(view);other.headers.set('x-test-owner','other');await assert.rejects(api.tencentDecideTemporary(other));
+ assert.equal((await api.tencentTemporaryView(owner)).temporary,null);
+ delete globalThis.__tencentTestEnv.TENCENT_CONNECTION_MODE;
+});
+test('temporary window covers new explicit root operations; close revokes unleased jobs but keeps leased jobs and existing approvals',async()=>{
+ const before=globalThis.fetch;globalThis.__tencentTestEnv.TENCENT_CONNECTION_MODE='reverse-control';
+ globalThis.fetch=async(url,o)=>{const raw=JSON.stringify({server_id:SERVER_ID,job_id:JSON.parse(o.body).job_id,accepted:true});return new Response(raw,{headers:{'x-control-signature':await sign(secret,'tencent-job-response-v1\n'+o.headers['x-control-nonce']+'\n'+raw)}});};
+ try{
+  const prior=await api.tencentTool(owner,'execute_tencent_server_command',{command:'printf before',request_key:'temp_before_123456',approval_description:'内容：输出测试文字；目的：核对原有审批；影响：仅测试输出，不修改文件或重启服务。'});
+  assert.equal(prior.status,'awaiting_approval');
+  const off=await api.tencentTemporaryView(owner);await api.tencentDecideTemporary(temporaryRequest(off));
+  await assert.rejects(api.tencentDecideTemporary(temporaryRequest(off)));
+  const active=await api.tencentTemporaryView(owner);assert.ok(active.temporary);
+  const args={command:'printf temporary',as_root:true,request_key:'temp_running_123456',approval_description:'内容：输出测试文字；目的：核对临时授权；影响：仅测试输出，不修改文件或重启服务。'};
+  const running=await api.tencentTool(owner,'execute_tencent_server_command',args);assert.equal(running.status,'leased');
+  const waiting=await api.tencentTool(owner,'execute_tencent_server_command',{...args,request_key:'temp_waiting_123456'});
+  sql.prepare("UPDATE tencent_jobs SET status='pending' WHERE job_id=?").run(waiting.job_id);
+  await api.tencentDecideTemporary(temporaryRequest(active,{decision:'disable'}));
+  await assert.rejects(api.tencentDecideTemporary(temporaryRequest(active,{decision:'disable'})));
+  assert.equal((await api.tencentTemporaryView(owner)).temporary,null);
+  assert.equal(sql.prepare('SELECT status FROM tencent_jobs WHERE job_id=?').get(waiting.job_id).status,'expired');
+  assert.equal(sql.prepare('SELECT status FROM tencent_jobs WHERE job_id=?').get(running.job_id).status,'leased');
+  assert.equal(sql.prepare('SELECT status FROM tencent_jobs WHERE job_id=?').get(prior.job_id).status,'awaiting_approval');
+  const later=await api.tencentTool(owner,'execute_tencent_server_command',{...args,request_key:'temp_after_1234567'});assert.equal(later.status,'awaiting_approval');
+ }finally{globalThis.fetch=before;delete globalThis.__tencentTestEnv.TENCENT_CONNECTION_MODE;}
+});
+test('temporary expiry and policy updates invalidate unleased work and stale forms',async()=>{
+ const before=globalThis.fetch;globalThis.__tencentTestEnv.TENCENT_CONNECTION_MODE='reverse-control';
+ globalThis.fetch=async(url,o)=>{const raw=JSON.stringify({server_id:SERVER_ID,job_id:JSON.parse(o.body).job_id,accepted:true});return new Response(raw,{headers:{'x-control-signature':await sign(secret,'tencent-job-response-v1\n'+o.headers['x-control-nonce']+'\n'+raw)}});};
+ const args={command:'printf expiry',as_root:true,approval_description:'内容：输出测试文字；目的：核对授权失效；影响：仅测试输出，不修改文件或重启服务。'};
+ try{
+  let view=await api.tencentTemporaryView(owner);await api.tencentDecideTemporary(temporaryRequest(view,{minutes:'1'}));
+  const expiry=await api.tencentTool(owner,'execute_tencent_server_command',{...args,request_key:'temp_expire_123456'});
+  sql.prepare("UPDATE tencent_jobs SET status='pending' WHERE job_id=?").run(expiry.job_id);
+  sql.prepare('UPDATE tencent_temporary_grants SET expires_at=1').run();
+  view=await api.tencentTemporaryView(owner);assert.equal(view.temporary,null);
+  assert.equal(sql.prepare('SELECT status FROM tencent_jobs WHERE job_id=?').get(expiry.job_id).status,'expired');
+  await api.tencentDecideTemporary(temporaryRequest(view));
+  const changed=await api.tencentTool(owner,'execute_tencent_server_command',{...args,request_key:'temp_policy_123456'});
+  sql.prepare("UPDATE tencent_jobs SET status='pending' WHERE job_id=?").run(changed.job_id);
+  const stale=await api.tencentTemporaryView(owner);
+  globalThis.__tencentTestEnv.TENCENT_POLICY_REVISION='new-policy-test';
+  assert.equal((await api.tencentTemporaryView(owner)).temporary,null);
+  assert.equal(sql.prepare('SELECT status FROM tencent_jobs WHERE job_id=?').get(changed.job_id).status,'expired');
+  await assert.rejects(api.tencentDecideTemporary(temporaryRequest(stale,{decision:'disable'})));
+ }finally{globalThis.fetch=before;delete globalThis.__tencentTestEnv.TENCENT_CONNECTION_MODE;delete globalThis.__tencentTestEnv.TENCENT_POLICY_REVISION;}
+});

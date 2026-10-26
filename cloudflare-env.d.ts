@@ -7,6 +7,7 @@ declare namespace Cloudflare {
     MIO_CONTROL_SECRET?: string;
     TENCENT_CONTROL_SECRET?: string;
     TENCENT_CONNECTION_MODE?: string;
+    TENCENT_POLICY_REVISION?: string;
     MIO_CONTROL_OWNER_EMAIL?: string;
   }
 }
