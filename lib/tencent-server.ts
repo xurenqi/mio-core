@@ -4,6 +4,7 @@ import {json,readBody} from './mio-server';
 import {canonical,sha,sign,verify,uuid,hex,exact} from './control-protocol.mjs';
 import {sameOriginApproval,validApprovalDescription,SITE_ORIGIN} from './behavior.mjs';
 import {SERVER_ID,tencentArgs} from './tencent-protocol.mjs';
+import {fetchTencentStatus} from './tencent-status-client.mjs';
 const now=()=>Math.floor(Date.now()/1000);
 function db(){if(!env.DB)throw Error('storage_unavailable');return env.DB;}
 function secret(){const s=(env as any).TENCENT_CONTROL_SECRET;if(!s)throw Error('tencent_not_configured');return s;}
@@ -14,13 +15,21 @@ async function ready(){
 export async function tencentTool(request:Request,name:string,args:any){
  const owner=await actor(request),a=tencentArgs(name,args);await ready();
  if(name==='get_tencent_server_status'){
+  let connection_error:string|null=null;
+  if(env.TENCENT_CONNECTION_MODE==='reverse-status'){
+   try{
+    const snapshot=await fetchTencentStatus(secret());
+    await db().prepare('INSERT INTO tencent_snapshot(id,snapshot_json,received_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET snapshot_json=excluded.snapshot_json,received_at=excluded.received_at').bind(SERVER_ID,JSON.stringify(snapshot),snapshot.collected_at).run();
+   }catch(e){const code=e instanceof Error?e.message:'';connection_error=/^upstream_[a-z0-9_]+$/.test(code)?code:'connection_unavailable';}
+  }
   const row=await db().prepare('SELECT snapshot_json,received_at FROM tencent_snapshot WHERE id=?').bind(SERVER_ID).first<any>();
-  return {server_id:SERVER_ID,address:'43.142.144.10',...(row?{snapshot:JSON.parse(row.snapshot_json),received_at:row.received_at,age_seconds:now()-row.received_at,stale:now()-row.received_at>90}:{stale:true,status:'not_connected'})};
+  return {server_id:SERVER_ID,address:'43.142.144.10',connection_mode:env.TENCENT_CONNECTION_MODE??'outbound-agent',connection_error,...(row?{snapshot:JSON.parse(row.snapshot_json),received_at:row.received_at,age_seconds:now()-row.received_at,stale:Boolean(connection_error)||now()-row.received_at>90}:{stale:true,status:'not_connected'})};
  }
  if(name==='get_tencent_server_job_result'){
   const row=await db().prepare('SELECT job_id,status,result_json,expires_at FROM tencent_jobs WHERE job_id=? AND actor_hash=?').bind(a.job_id,owner).first<any>();
   if(!row)throw Error('job_not_found');return {server_id:SERVER_ID,job_id:row.job_id,status:row.status==='leased'&&now()>row.expires_at?'uncertain':['pending','awaiting_approval'].includes(row.status)&&now()>row.expires_at?'expired':row.status,result:row.result_json?JSON.parse(row.result_json):null};
  }
+ if(env.TENCENT_CONNECTION_MODE==='reverse-status')return {server_id:SERVER_ID,status:'unavailable',message:'当前仅接入控制中心主动查询的只读状态接口，命令管理尚未接通。'};
  secret();
  if(a.needsApproval&&!validApprovalDescription(a.description))throw Error('approval_description_required');
  const payload=canonical(a.payload),hash=await sha(payload);

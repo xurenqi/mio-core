@@ -11,6 +11,8 @@ export default async function Tencent(){
   <a href="/">← 控制中心</a><h1 className="mt-6 text-3xl font-semibold">腾讯云服务器</h1>
   <p className="mt-3">43.142.144.10 · Ubuntu · 4GB</p>
   <p className="mt-3">{status.stale?'连接尚未就绪或状态已过期':'已连接'}{status.snapshot?' · 采集时间：'+new Date(status.snapshot.collected_at*1000).toLocaleString('zh-CN',{timeZone:'Asia/Singapore'}):''}</p>
+  {status.connection_mode==='reverse-status'&&<p className="mt-3">控制中心主动连接 · 当前只读。命令管理尚未接通。</p>}
+  {status.connection_error&&<p className="mt-3 text-sm text-amber-800">本次连接未成功：{status.connection_error}。未执行管理命令。</p>}
   <p className="mt-5 leading-7">这里仅管理腾讯云服务器。请核对具体命令及影响后批准，AI 不得代你操作批准按钮。普通命令以 ubuntu 执行，管理员权限会明确标示。未批准的操作不会执行。</p>
   <a href="/tencent" className="my-6 inline-block rounded border p-3">刷新状态与申请</a>
   {!jobs.length&&<p>暂无待批准操作。</p>}
