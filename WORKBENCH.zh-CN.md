@@ -15,3 +15,14 @@
 来源在 `../mio-schematic/workbench/`，通过 `sync_browser.py` 同步资产。`python-sources.json` 不含执行器、SSH 或密钥；仅包含五份绘图/仿真源码。`runtime-provenance.json` 记录官方发行包完整性与文件哈希，`source-provenance.json` 记录 Python 源码哈希。
 
 验证包括控制中心 37 项回归、TypeScript、本机 7 项及 36 组 Python/WebAssembly 完整结果对比。实际部署与 UI 状态以 `../deployment/schematic-workbench-20261022/` 回执为准。
+
+
+## 2026-11-05 · 电路工坊入口统一到独立新版
+
+最后更新：2026-11-05（Asia/Singapore，UTC+08:00）。
+
+用户已授权发布。本轮在正式托管源码9d2fb1e上合并已审核入口改动，保留此前独立AI计算接口等现有功能。首页电路工坊链接直达 https://mio-schematic-guest.xuren-qib.chatgpt.site ，文案标明独立新版；旧 /workbench 保留登录与actor所有者检查，通过后临时重定向至同一地址。redirect置于鉴权catch外，避免被捕获为鉴权失败。保持原Site及仅owner访问策略，未改环境配置。
+
+原public/schematic资产保留用于回退，不删除或更新旧引擎。已打开旧页面的未保存草稿不会迁移，离开前应导出JSON；独立新版保留自身登录检查。本轮不包含此前触控取消候选，不改仿真内核、VPS、控制执行器或代理DNS。F盘原仓库未覆盖，服务器说明未同步。
+
+本地候选语法与模拟鉴权流程检查已通过（所有者跳转、匿名/非所有者阻止、重定向不被catch吞掉）；正式源码构建与回归随发布流程运行。部署是否成功以本聊天outputs部署回执为准，本文为发布前源码记录，不将准备状态称为上线成功。
