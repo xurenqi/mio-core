@@ -43,6 +43,13 @@
       "when": 1792518599786,
       "tag": "0005_lean_exiles",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "tag": "0006_yuexi_grants",
+      "breakpoints": true,
+      "when": 1795628400000,
+      "version": "6"
     }
   ]
 }
