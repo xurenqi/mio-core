@@ -39,7 +39,7 @@ const owner=new Request('https://test/mcp',{headers:{'oai-authenticated-user-id'
 async function accept(request=owner){const g=await rulesTool(request,'get_server_rules',{});return rulesTool(request,'accept_server_rules',{reading_token:g.reading_token,policy_version:g.policy_version,agreement:'我已阅读并同意遵守当前规则'});}
 async function approveJob(id,decision='approve',extra={}){
   const view=await approval.approvalView(owner),j=view.jobs.find(j=>j.job_id===id);assert.ok(j,'job visible to owner');
-  return approval.decideApproval(new Request('https://mio-core-control.bushymoose16.chatgpt.site/api/approvals',{method:'POST',headers:{...Object.fromEntries(owner.headers),'origin':'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin'},body:new URLSearchParams({job_id:id,decision,csrf:j.csrf,csrf_expires:String(j.csrf_expires),...extra})}));
+  return approval.decideApproval(new Request('https://mio-core-control.xuren-qib.chatgpt.site/api/approvals',{method:'POST',headers:{...Object.fromEntries(owner.headers),'origin':'https://mio-core-control.xuren-qib.chatgpt.site','sec-fetch-site':'same-origin'},body:new URLSearchParams({job_id:id,decision,csrf:j.csrf,csrf_expires:String(j.csrf_expires),...extra})}));
 }
 async function callMachine(kind,extra={},valid=true){const body={schema_version:1,server_id:'singapore-cloud',nonce:crypto.randomUUID(),...extra};const raw=JSON.stringify(body);const stamp=String(Math.floor(Date.now()/1000));return machine(new Request('https://test/api/control/'+kind,{method:'POST',headers:{'x-mio-control-timestamp':stamp,'x-mio-control-signature':valid?await sign(environment.MIO_CONTROL_SECRET,'mio-control-request-v1\n'+stamp+'\nPOST\n/api/control/'+kind+'\n'+raw):'0'.repeat(64)},body:raw}),kind);}
 test('owner queue, deduplication, atomic lease, signed ack, private result',async()=>{
@@ -127,8 +127,8 @@ test('approval cannot be forged through missing CSRF, another user or cross-site
   assert.equal(j.status,'awaiting_approval');
   const item=(await approval.approvalView(owner)).jobs[0];
   const fields={job_id:j.job_id,decision:'approve',csrf:item.csrf,csrf_expires:String(item.csrf_expires)};
-  const request=(headers,body=fields)=>new Request('https://mio-core-control.bushymoose16.chatgpt.site/api/approvals',{method:'POST',headers,body:new URLSearchParams(body)});
-  const h={...Object.fromEntries(owner.headers),origin:'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin'};
+  const request=(headers,body=fields)=>new Request('https://mio-core-control.xuren-qib.chatgpt.site/api/approvals',{method:'POST',headers,body:new URLSearchParams(body)});
+  const h={...Object.fromEntries(owner.headers),origin:'https://mio-core-control.xuren-qib.chatgpt.site','sec-fetch-site':'same-origin'};
   await assert.rejects(()=>approval.decideApproval(request({...h,origin:'https://evil.example'})),/approval_origin_denied/);
   await assert.rejects(()=>approval.decideApproval(request(h,{...fields,csrf:'0'.repeat(64)})),/invalid_approval/);
   await assert.rejects(()=>approval.decideApproval(request({...h,'oai-authenticated-user-id':'another-owner'})),/invalid_approval/);
@@ -214,12 +214,12 @@ test('approval signatures bind the Chinese explanation and request-key retries c
   await assert.rejects(()=>rawControlTool(owner,'execute_server_command',{...args,approval_description:'内容：执行另一项虚构操作；目的：检查说明不可被替换；影响：仍然仅操作测试数据，不修改真实服务器。'}),/request_key_conflict/);
   const item=(await approval.approvalView(owner)).jobs[0];
   sql.prepare('UPDATE control_jobs SET approval_description=? WHERE job_id=?').run(testDescription+'补充：这是另一份说明。',j.job_id);
-  const req=new Request('https://mio-core-control.bushymoose16.chatgpt.site/api/approvals',{method:'POST',headers:{...Object.fromEntries(owner.headers),origin:'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin'},body:new URLSearchParams({job_id:j.job_id,decision:'approve',csrf:item.csrf,csrf_expires:String(item.csrf_expires)})});
+  const req=new Request('https://mio-core-control.xuren-qib.chatgpt.site/api/approvals',{method:'POST',headers:{...Object.fromEntries(owner.headers),origin:'https://mio-core-control.xuren-qib.chatgpt.site','sec-fetch-site':'same-origin'},body:new URLSearchParams({job_id:j.job_id,decision:'approve',csrf:item.csrf,csrf_expires:String(item.csrf_expires)})});
   await assert.rejects(()=>approval.decideApproval(req),/invalid_approval/);
 });
 async function temporaryRequest(extra={},request=owner,view=null){
   const v=view??await approval.approvalView(request),f=v.temporary_form;
-  return new Request('https://mio-core-control.bushymoose16.chatgpt.site/api/temporary-authorization',{method:'POST',headers:{...Object.fromEntries(request.headers),origin:'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin'},body:new URLSearchParams({decision:'enable',minutes:'30',confirm_all:'yes',version:f.version,csrf:f.csrf,csrf_expires:String(f.csrf_expires),...extra})});
+  return new Request('https://mio-core-control.xuren-qib.chatgpt.site/api/temporary-authorization',{method:'POST',headers:{...Object.fromEntries(request.headers),origin:'https://mio-core-control.xuren-qib.chatgpt.site','sec-fetch-site':'same-origin'},body:new URLSearchParams({decision:'enable',minutes:'30',confirm_all:'yes',version:f.version,csrf:f.csrf,csrf_expires:String(f.csrf_expires),...extra})});
 }
 test('temporary window: default off; owner, duration, confirmation and CSRF required; replay denied',async()=>{
   assert.equal((await approval.approvalView(owner)).temporary,null);

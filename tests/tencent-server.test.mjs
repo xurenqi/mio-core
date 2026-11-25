@@ -14,7 +14,7 @@ const built=await build({entryPoints:['lib/tencent-server.ts'],bundle:true,write
  b.onLoad({filter:/.*/,namespace:'stub'},a=>({contents:a.path==='env'?'export const env=globalThis.__tencentTestEnv;':"export async function actor(request){if(request.headers.get('x-test-owner')!=='owner')throw Error('owner_required');return 'test-owner';}",loader:'js'}));
 }}]});
 const api=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
-const owner=new Request('https://mio-core-control.bushymoose16.chatgpt.site/mcp',{headers:{'x-test-owner':'owner'}});
+const owner=new Request('https://mio-core-control.xuren-qib.chatgpt.site/mcp',{headers:{'x-test-owner':'owner'}});
 async function poll(ack=null){
  const nonce=crypto.randomUUID(),ts=String(Math.floor(Date.now()/1000));
  const raw=JSON.stringify({server_id:SERVER_ID,nonce,snapshot:{collected_at:Number(ts),uptime_seconds:10,memory_total_bytes:4e9,memory_available_bytes:3e9,disk_total_bytes:6e10,disk_free_bytes:5e10,services:{'memory-core':'active',cloudflared:'active','tencent-chatgpt-agent':'active'}},ack});
@@ -28,7 +28,7 @@ test('owner identity, approval gate, one-time lease and authenticated receipt',a
  assert.equal((await poll()).data.job,null);
  const view=await api.tencentApprovalView(owner);assert.equal(view.length,1);
  const form=new URLSearchParams({job_id:view[0].job_id,csrf:view[0].csrf,csrf_expires:String(view[0].csrf_expires),decision:'approve'});
- const request=()=>new Request('https://test/api/tencent/approve',{method:'POST',body:form,headers:{'x-test-owner':'owner','origin':'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin','content-type':'application/x-www-form-urlencoded'}});
+ const request=()=>new Request('https://test/api/tencent/approve',{method:'POST',body:form,headers:{'x-test-owner':'owner','origin':'https://mio-core-control.xuren-qib.chatgpt.site','sec-fetch-site':'same-origin','content-type':'application/x-www-form-urlencoded'}});
  await api.tencentDecide(request());await assert.rejects(api.tencentDecide(request()));
  const lease=(await poll()).data.job;assert.equal(lease.job_id,pending.job_id);
  assert.equal((await poll()).data.job,null);
@@ -69,14 +69,14 @@ test('reverse command dispatch respects human approval and never repeats a lease
   assert.equal(mutation.status,'awaiting_approval');assert.equal(submits,1);
   const row=(await api.tencentApprovalView(owner)).find(r=>r.job_id===mutation.job_id);
   const form=new URLSearchParams({job_id:row.job_id,csrf:row.csrf,csrf_expires:String(row.csrf_expires),decision:'approve'});
-  await api.tencentDecide(new Request('https://test/api/tencent/approve',{method:'POST',body:form,headers:{'x-test-owner':'owner','origin':'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin','content-type':'application/x-www-form-urlencoded'}}));
+  await api.tencentDecide(new Request('https://test/api/tencent/approve',{method:'POST',body:form,headers:{'x-test-owner':'owner','origin':'https://mio-core-control.xuren-qib.chatgpt.site','sec-fetch-site':'same-origin','content-type':'application/x-www-form-urlencoded'}}));
   assert.equal(submits,2);assert.equal(jobs.get(mutation.job_id).approved,true);assert.equal(jobs.get(mutation.job_id).payload.as_root,true);
   assert.equal((await poll()).response.status,410);
  }finally{globalThis.fetch=before;delete globalThis.__tencentTestEnv.TENCENT_CONNECTION_MODE;}
 });
 function temporaryRequest(view,extra={}){
  const body=new URLSearchParams({version:view.version,csrf:view.csrf,csrf_expires:String(view.csrf_expires),decision:'enable',minutes:'30',confirm_all:'yes',...extra});
- return new Request('https://test/api/tencent/temporary',{method:'POST',body,headers:{'x-test-owner':'owner','origin':'https://mio-core-control.bushymoose16.chatgpt.site','sec-fetch-site':'same-origin','content-type':'application/x-www-form-urlencoded'}});
+ return new Request('https://test/api/tencent/temporary',{method:'POST',body,headers:{'x-test-owner':'owner','origin':'https://mio-core-control.xuren-qib.chatgpt.site','sec-fetch-site':'same-origin','content-type':'application/x-www-form-urlencoded'}});
 }
 test('Tencent temporary authorization is off by default and requires owner, CSRF and explicit valid duration',async()=>{
  globalThis.__tencentTestEnv.TENCENT_CONNECTION_MODE='reverse-control';
