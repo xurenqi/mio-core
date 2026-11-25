@@ -40,7 +40,7 @@ export async function POST(request: Request) {
       return reply(id,{isError:data.state!=='done',content:[{type:'text',text:data.answer??data.state}],structuredContent:data});
     } catch (error) {
       const reason=error instanceof Error?error.message:'';
-      const known=/^(owner_required|invalid_(arguments|operation|conversation|message|signing_configuration)|yuexi_(unavailable|invalid_response|upstream_http_[1-5][0-9]{2}))$/;
+      const known=/^(owner_required|invalid_(arguments|operation|conversation|message|signing_configuration)|yuexi_(unavailable|invalid_response|grant_storage|signing_failed|fetch_failed|upstream_http_[1-5][0-9]{2}))$/;
       const code=known.test(reason)?reason:error instanceof Error&&['TimeoutError','AbortError'].includes(error.name)?'yuexi_timeout':'yuexi_transport_failed';
       console.warn('Yuexi call failed', code);
       return reply(id,{isError:true,content:[{type:'text',text:'月汐调用失败 ['+code+']。传输失败后请使用原请求键重试。'}]});
@@ -69,6 +69,7 @@ export async function POST(request: Request) {
     return reply(id, {isError: true, content: [{type: "text", text: ['owner_required','request_key_conflict','queue_full','job_not_found'].includes(code)?code:'Operation unavailable; no execution or live state can be inferred.'}]});}
 }
 export async function GET() {return new Response(null, {status: 405, headers: {Allow: "POST"}});}
+
 
 
 
