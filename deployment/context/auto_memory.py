@@ -20,6 +20,12 @@ def connect():
             source_sha TEXT NOT NULL, settings_revision INTEGER NOT NULL,
             PRIMARY KEY (owner, turn_id)
         );
+        CREATE TABLE IF NOT EXISTS auto_memory_candidates (
+            owner TEXT NOT NULL, turn_id INTEGER NOT NULL,
+            source_sha TEXT NOT NULL, settings_revision INTEGER NOT NULL,
+            evidence TEXT NOT NULL, status TEXT NOT NULL,
+            PRIMARY KEY (owner, turn_id)
+        );
     """)
     return db
 
@@ -148,3 +154,41 @@ def claim_batch(owner, conversation, generation, source_sha, grant_epoch, settin
             if len(claimed) == 12:
                 break
         return claimed
+
+
+def settings_revision(owner, grant_epoch):
+    with closing(connect()) as db:
+        current = setting(db, owner)
+        if current and current["enabled"] and current["grant_epoch"] == grant_epoch:
+            return current["revision"]
+    return None
+
+
+def save_candidate(owner, conversation, generation, source_sha, grant_epoch, revision, candidate):
+    """Retain a validated candidate only while its source and opt-in still match."""
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        current = setting(db, owner)
+        if not current or not current["enabled"] or (
+            current["grant_epoch"], current["revision"]
+        ) != (grant_epoch, revision):
+            return False
+        claimed = db.execute("""
+            SELECT 1 FROM auto_memory_claims WHERE owner=? AND turn_id=?
+            AND source_sha=? AND settings_revision=?
+        """, (owner, candidate["source_id"], source_sha, revision)).fetchone()
+        sources = verified_sources(
+            db, owner, conversation, generation, source_sha, current["watermark"]
+        )
+        if not claimed or not any(
+            source["id"] == candidate["source_id"] and source["text"] == candidate["evidence"]
+            for source in sources
+        ):
+            return False
+        result = db.execute("""
+            INSERT OR IGNORE INTO auto_memory_candidates
+            (owner, turn_id, source_sha, settings_revision, evidence, status)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (owner, candidate["source_id"], source_sha, revision,
+              candidate["evidence"], candidate["status"]))
+        return bool(result.rowcount)

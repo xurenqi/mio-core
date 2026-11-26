@@ -38,7 +38,7 @@ def main():
     gateway = APP / "reme_gateway.py"
     source = patched_gateway(gateway.read_text())
     compile(source, str(gateway), "exec")
-    for name in ("auto_memory.py", "auto_memory_candidate.py"):
+    for name in ("auto_memory.py", "auto_memory_candidate.py", "auto_memory_extraction.py"):
         compile((HERE / name).read_bytes(), name, "exec")
     if args.check:
         return
@@ -46,7 +46,7 @@ def main():
     backup = APP / "reme_gateway.before-auto-memory.py"
     with backup.open("xb") as stream:
         stream.write(gateway.read_bytes())
-    for name in ("auto_memory.py", "auto_memory_candidate.py"):
+    for name in ("auto_memory.py", "auto_memory_candidate.py", "auto_memory_extraction.py"):
         shutil.copyfile(HERE / name, APP / name)
     staged = gateway.with_suffix(".new")
     staged.write_text(source)
