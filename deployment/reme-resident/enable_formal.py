@@ -23,6 +23,7 @@ subprocess.run(['systemctl','stop','mio-yuexi.service'],check=True)
 try:
  src=sqlite3.connect(STATE/'tasks.sqlite');dst=sqlite3.connect(BACK/'tasks.sqlite');src.backup(dst);dst.close();src.close()
  shutil.copytree(STATE/'owners'/OWNER,BACK/'synthetic-owner',symlinks=True)
+ (STATE/'formal').mkdir(mode=0o711,exist_ok=True);(STATE/'formal').chmod(0o711)
  for p in [ROOT,ROOT/'workspace']:
   p.mkdir(mode=0o700,parents=True,exist_ok=True);u=pwd.getpwnam('ubuntu');os.chown(p,u.pw_uid,u.pw_gid)
  (ROOT/'workspace/digest').mkdir(mode=0o755)

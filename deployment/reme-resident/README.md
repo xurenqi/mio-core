@@ -33,6 +33,12 @@ synthetic fixtures are imported. Formal digest files are root-owned read-only;
 the resident may write index metadata, while both Sites and Tencent reject write
 task submission. Existing authorization mode, deadline and preferences persist.
 
+`enable_core_readonly.py` extends the existing core planner mode check to the
+formal read-only flag; all other API and authentication definitions are AST-equal.
+The formal parent is root-owned 0711 for traversal, owner directory 0700, digest
+0555, and documents root-owned 0444. These two launch differences were corrected
+after live checks; failed tasks remain uncertain and are not resumed.
+
 Sites flag: `synthetic-v1` for isolated acceptance, `readonly-v1` for formal reads,
 absent for off. Backend flag: `synthetic`, `formal-readonly`, or `disabled`.
 Each action still requires a fresh signed prepare/commit permit. A loaded model
