@@ -1,0 +1,58 @@
+[
+  [
+    "请记住这条项目约定：不自动提取普通聊天。",
+    true
+  ],
+  [
+    "帮我记下：喜欢清淡口味。",
+    true
+  ],
+  [
+    "请把长期记忆中的项目约定改为新内容。",
+    true
+  ],
+  [
+    "请回收那条记忆记录。",
+    true
+  ],
+  [
+    "请恢复刚才回收的记忆记录。",
+    true
+  ],
+  [
+    "不要保存任何长期记忆。",
+    false
+  ],
+  [
+    "请解释“请记住”是什么意思。",
+    false
+  ],
+  [
+    "如果我说请记住，会怎么样？",
+    false
+  ],
+  [
+    "我们今天讨论了长期记忆写入。",
+    false
+  ],
+  [
+    "我喜欢清淡口味。",
+    false
+  ],
+  [
+    "“请记住这件事”只是示例。",
+    false
+  ],
+  [
+    "Please remember my project preference.",
+    true
+  ],
+  [
+    "Please update the memory record.",
+    true
+  ],
+  [
+    "Can you remember things?",
+    false
+  ]
+]

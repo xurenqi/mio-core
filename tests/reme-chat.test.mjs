@@ -13,7 +13,7 @@ async function fixture(){
  await setYuexiGrant(db,owner,{action:'authorize',limited:false,minutes:480},1000);
  const f={sql,db,now:1001,commits:0,phases:[],afterPrepare:async()=>{},state:'queued'};
  f.fetcher=async(url,o)=>{
-  const e=JSON.parse(o.body);f.phases.push(e.phase);let r={protocol:e.protocol,owner,phase:e.phase,state:f.state,task_id:'b'.repeat(32),scope:'read',step:0,calls:[],model_attempts:f.commits,answer:f.state==='done'?'你好':null};
+  const e=JSON.parse(o.body);f.phases.push(e.phase);if(e.phase==='submit'){f.scope=e.scope;}let r={protocol:e.protocol,owner,phase:e.phase,state:f.state,task_id:'b'.repeat(32),scope:f.scope||'read',step:0,calls:[],model_attempts:f.commits,answer:f.state==='done'?'你好':null};
   if(e.phase==='submit')assert.match(e.question,/^\[REME_CHAT_V1\]/);
   if(e.phase==='prepare'){r={...r,state:'prepared',preparation_id:'c'.repeat(32),digest:'d'.repeat(64),expires:f.now+25};await f.afterPrepare();}
   if(e.phase==='commit'){f.commits++;f.state='done';r.state='running';}
@@ -35,4 +35,10 @@ test('another in-flight caller only observes and never takes over the runner',as
  const f=await fixture();const {sha,canonical}=await import('../lib/control-protocol.mjs');
  f.sql.prepare("INSERT INTO yuexi_chat_runs(owner,request_key,conversation,digest,state,created) VALUES(?,?,?,?,'running',1001)").run(owner,f.request.request_key,f.request.conversation_id,await sha(canonical(f.request)));
  assert.equal((await f.call()).state,'running');assert.equal(f.commits,0);assert.deepEqual(f.phases,[]);
+});
+
+test('formal write scope needs both enabled mode and an explicit current request',async()=>{
+ for(const [message,enabled,expected] of [['请记住这条项目约定：不自动提取普通聊天。',true,'write'],['请记住这条项目约定。',false,'read'],['请解释“请记住”是什么意思。',true,'read'],['普通聊天，不要保存记忆。',true,'read']]){
+  const f=await fixture();const r=await f.call({writeEnabled:enabled,request:{...f.request,message}});assert.equal(r.state,'done');assert.equal(f.scope,expected);assert.equal(f.commits,1);
+ }
 });
