@@ -8,6 +8,7 @@ function fixture(){
  sql.exec(readFileSync('drizzle/0006_yuexi_grants.sql','utf8'));
  sql.exec("INSERT INTO yuexi_grants VALUES ('legacy',2000)");
  sql.exec(readFileSync('drizzle/0007_yuexi_authorization.sql','utf8'));
+ sql.exec(readFileSync('drizzle/0008_yuexi_dispatch.sql','utf8'));
  return {prepare(q){return {bind(...args){return {async run(){return sql.prepare(q).run(...args)},async first(){return sql.prepare(q).get(...args)}}}}}};
 }
 test('migration preserves legacy authorization, new defaults and expiry boundary',async()=>{

@@ -57,6 +57,13 @@
       "when": 1795665600000,
       "tag": "0007_yuexi_authorization",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1795678500000,
+      "tag": "0008_yuexi_dispatch",
+      "breakpoints": true
     }
   ]
 }

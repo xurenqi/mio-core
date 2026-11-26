@@ -14,10 +14,11 @@ export const YUEXI_TOOLS = [
 
 export async function yuexiTool(request:Request,name:string,args:unknown) {
   const owner = await actor(request);
-  const bindings = env as typeof env & {MIO_YUEXI_SECRET?:string};
+  const bindings = env as typeof env & {MIO_YUEXI_SECRET?:string; MIO_YUEXI_MEMORY_PILOT?:string};
   const secret = bindings.MIO_YUEXI_SECRET;
   if (!secret) throw Error('yuexi_unavailable');
-  return callYuexi({db:bindings.DB,owner,secret,tool:name,args});
+  return callYuexi({db:bindings.DB,owner,secret,tool:name,args,
+    freshAuthorization:bindings.MIO_YUEXI_MEMORY_PILOT==='synthetic-v1'});
 }
 
 const siteOrigin = 'https://mio-core-control.xuren-qib.chatgpt.site';
