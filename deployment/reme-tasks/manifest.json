@@ -1,0 +1,19 @@
+{
+  "prototype": "/home/ubuntu/reme-pilot.UMyR14/durable-queue.pSbVAf",
+  "sha256": {
+    "reme_runtime.py": "2c6386e4ee2a0f67538004621d8942f0ef22e6cd0f602afd4e374de485ebba5f",
+    "build_core_patch.py": "900c504e8f29014fe4af23720a67a5127bce95dab0a0905f0e3268a7ccc8e62b",
+    "reme_schema.py": "8aaba7bd0ed7ac82aceda7f665662355a1903f3695021735beb84bb9c95b4dc1",
+    "reme_gateway.py": "d94523bb3864ee9035802d3283cdd58fc0d3dfa4dd42f2dffe17a39c2bc885cb",
+    "reme_execution.py": "9cae9de0349bb75e8bf32799a04a824be709e2e058c6aa3ffac4fb1b7ca08cd6",
+    "prepare_stage.py": "0ed371233a35b539644dc94a05c623268b9f2e76588a84011d032321ec8d510b",
+    "deploy.py": "68da202a5ab7ca734899530768fc58bc986042a4984fa3cacbc30ed238cfd11c",
+    "reme_tool_client.py": "66702a6fe55078b3f94fe96f23b019e3ba9efc9c42ac92efb07749c46818d32c",
+    "reme_planner.py": "22cfa637848656882d74744318e9baf6ba0fe9c39e261c5e3ccb076e549536f8",
+    "test_reme_queue.py": "f33fcc59ef088322d3566de1b70f7800146fcea7772f9af388bab3940bcf6bc0",
+    "queue_guard.py": "1135ed9814ed2eb7f27cfb8aaf7295162d9753d4cc598ab76fa6ec99c3f4dd92",
+    "guard.py": "fa53aede36315d91f47acfbe1a777a428d93115175f75017c1b41a89672227f7",
+    "reme_mcp_server.py": "9ea93a0ce32b85af018f224f798ff7f647c79849acf1d4ed920640527554028e",
+    "candidate-core.py": "a717ee9ce30c982d298725181e5e3cade83150b9a4b1da437113e54bdab69cb6"
+  }
+}

@@ -71,6 +71,13 @@
       "when": 1795681200000,
       "tag": "0009_yuexi_two_phase",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1795693300000,
+      "tag": "0010_reme_tasks",
+      "breakpoints": true
     }
   ]
 }
