@@ -18,7 +18,8 @@ export async function yuexiTool(request:Request,name:string,args:unknown) {
   const secret = bindings.MIO_YUEXI_SECRET;
   if (!secret) throw Error('yuexi_unavailable');
   return callYuexi({db:bindings.DB,owner,secret,tool:name,args,
-    freshAuthorization:bindings.MIO_YUEXI_MEMORY_PILOT==='synthetic-v1'});
+    freshAuthorization:bindings.MIO_YUEXI_MEMORY_PILOT==='synthetic-v1',
+    twoPhase:bindings.MIO_YUEXI_MEMORY_PILOT==='synthetic-v2'});
 }
 
 const siteOrigin = 'https://mio-core-control.xuren-qib.chatgpt.site';

@@ -1,0 +1,19 @@
+{
+  "source_commit": "0192c324f8fd4c9ebb549e98fb9f658a45ef499b",
+  "normalization": "rstrip plus LF",
+  "sha256": {
+    "e5_v2.py": "8ff0f613c7a145861522cd6874400e313f0b310c1459eccd5ebc3001df44a22c",
+    "hybrid_v2.py": "bea86d3bb916e09ec36f914038fb73cb319bc64da14bdacbe8d8d3b6c7e4def9",
+    "context_v2.py": "3a27c0a9ba75a3957f96c0512f777257a80ae4886392ebd2d8f853c84b1eef99",
+    "yuexi_dispatch_v2.py": "144fd083f1ec9558bee6d954843451a38f1a171511a9e3ecaafee8189d69ab25",
+    "reader_v2.py": "38361d4c923a9907ed02a44a60437c7277d4ce6873b1aeccc7ceb5a68fcb53b9",
+    "yuexi_context_v2.py": "cc9a5f241af534ca999d5195b2e23e6124ac257f1b167a101017e1df60ee6cb9",
+    "facts_v2.py": "47c53ef56e7c88d74c549e4ffc5e080546c423a2c2e9574e59c724d758de2018"
+  },
+  "transport": {
+    "pilot_v2_handler.py": "4cb8beaf359788f92c55172d64af972405db94f3a3c5162914670b2a066ef324",
+    "pilot_v2_protocol.py": "f5832a0d5ba77cd415cfdf0d39363af460c45d7cd37dd4c7516851266ac53d0b",
+    "pilot_v2_runtime.py": "712875e21632bc99d55d1ce1df31bb1840150e7b476d08df9c71dd17c5e809c8",
+    "setup_synthetic.py": "9fba9a1ab8acbc534175aa9dddfd87d18602fe3223b4898703fd03681e0440aa"
+  }
+}
