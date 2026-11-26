@@ -82,3 +82,16 @@ test('wrong owner and disabled grant never reach the transport',async()=>{
  const r=await callYuexiTwoPhase({db:f.db,owner:'d'.repeat(64),secret,request,fetcher:f.fetcher,clock:()=>1001});
  assert.equal(r.state,'authorization_required');assert.deepEqual(f.phases,[]);
 });
+test('grant expiry is enforced by the consumption SQL even if the earlier read is stale',async()=>{
+ const f=await setup();
+ f.afterPrepare=async()=>f.sql.exec('UPDATE yuexi_grants SET expires=1002');
+ assert.equal((await f.call()).state,'authorization_required');
+ assert.equal(f.generated,0);assert.deepEqual(f.phases,['prepare']);
+});
+test('orphaned preparation after a crash reconciles read-only instead of remaining running forever',async()=>{
+ const f=await setup();await f.call();
+ f.sql.exec("UPDATE yuexi_pilot_requests SET state='preparing',result_json=NULL,expires=1002");
+ f.now=1003;
+ assert.equal((await f.call()).state,'done');
+ assert.equal(f.generated,1);assert.deepEqual(f.phases,['prepare','commit','receipt']);
+});

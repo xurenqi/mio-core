@@ -57,11 +57,15 @@ cancellation guarantee or production approval is claimed.
 
 ## Test evidence
 
-67 Node tests passed (61 prior plus six new cases), TypeScript and build passed.
+69 Node tests passed (61 prior plus eight new cases), TypeScript and build passed.
 Real SQLite tests cover revoke/expiry/regrant between phases, wrong owner,
 concurrent calls, response loss/receipt reconciliation, signature corruption,
 expiration and persistent replay. These grant mutations use isolated databases,
 not the user's live authorization.
+
+Final isolated regressions additionally enforce the grant expiry inside the
+permit-consumption SQL even when an earlier grant read is stale, and reconcile
+orphaned preparations read-only after a crash instead of reporting running forever.
 
 Seven Tencent tests passed with actual pinned E5, real V2 modules and original
 admission, with a generation fixture: job 87efb557-59e9-4505-9458-4fff7031e132,
