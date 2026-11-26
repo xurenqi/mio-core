@@ -19,6 +19,7 @@ def task_result(database, b, state, answer):
 
 def process(raw, signature, secret, database, core_token, *, now=None, caller=None,
             state_dir=STATE, memory_reader=None):
+    if isinstance(secret,bytes):secret=secret.decode('utf-8')
     clock = time.time if now is None else lambda: now
     phase,b,e = verified(raw,signature,secret,int(clock()))
     state_dir.mkdir(mode=0o700,exist_ok=True)
@@ -73,7 +74,8 @@ def process(raw, signature, secret, database, core_token, *, now=None, caller=No
             result=fn('tools/call',{'name':'yuexi_analyze','arguments':{'prompt':prompt}},core_token)
             answer='\n'.join(p['text'] for p in result.get('content',[])
                 if p.get('type')=='text' and isinstance(p.get('text'),str)).strip()
-            if not answer:
+            core_text=core_token.decode('utf-8') if isinstance(core_token,bytes) else core_token
+            if not answer or core_text in answer or secret in answer:
                 raise ValueError('empty model answer')
             answer=answer[:2400]
             row=ledger.finish(b,preparation_id=e['preparation_id'],answer=answer)

@@ -1,104 +1,114 @@
-# Yuexi V2 Sites integration candidate — 2026-11-26
+# Yuexi V2 two-phase synthetic acceptance — 2026-11-26
 
-Status: default-off integration candidate. **Not ready for live memory rollout.**
-No MemOperator, production-memory migration, service modification, grant
-activation, or Tencent management/approval change was performed.
+Question-only acceptance passed using the actual dedicated chat tool, existing
+private signed transport, authoritative Sites grant, real E5 retrieval and Yuexi
+generation. **Synthetic acceptance only; no production-memory rollout.**
 
-## Reviewed inputs
+## Protocol and boundaries
 
-- Memory Core PR #67, commit `f29f745cedd527598f7c5500c93391d0eb56b1f9`.
-- `docs/integration-v2.md`, Sites control-plane handoff.
-- Original control-center Site v27, source
-  `0542c128245bd348067c0cb7cf9e929e4c096330`.
-- Live Tencent agent.py/service.py inspected read-only. agent.handle verifies
-  the original envelope and performs admission/replay checks before calling
-  `caller('tools/call', {'name':'yuexi_analyze','arguments':{'prompt':prompt}}, ...)`.
+Sites binds the authenticated actor, original request/hash, key, conversation,
+nonce and grant revision. Only chat in `memory_v2_synthetic_20261126` can use
+the protocol, and only with MIO_YUEXI_MEMORY_PILOT=synthetic-v2.
+Other chat/status/clear retain their existing path.
 
-## Implemented boundary
+Prepare is purpose-signed over the existing `https://control.clemio.top/yuexi`
+route. The bridge verifies signature/schema/deadline/binding, reuses original
+agent validated/admit, then uses YuexiContextBridge and a fixed Yuexi/private
+MemoryReader. DispatchLedger stores the bounded prepared prompt briefly and
+returns only an opaque ID, digest, expiry and status. Prepare never generates.
 
-The existing Sites actor still derives the principal. Existing signed forwarding
-and the complete user-facing request schema are retained. There is no model
-owner/scope or authorization-result argument.
+Sites verifies that response and consumes the existing v28 one-time permit
+using a current-grant SQL CAS. Revoked, expired or changed grants cannot commit.
+The signed commit binds the exact preparation, grant and request, with a deadline
+within five seconds and before grant expiry. DispatchLedger commits its one-time
+transition before releasing the prompt to existing agent.core_call/yuexi_analyze.
+The final answer and memory_status persist. Ambiguous completion permits only
+receipt queries; never blindly resend commit or use another identity.
 
-Migration 0008 adds an independent request registration table and an internal
-grant revision. Authorize/revoke/zero-duration changes invalidate old request
-registrations; saving nonzero preferences does not. Timed and long-term grant
-semantics, preference defaults and existing independent revoke UI are preserved.
+There is no Tencent-to-Sites call, new listener/credential, browser credential
+reuse or change to management approvals. The reverse-callback v28 candidate is
+unused. Limits: 8192-byte wire request, 16000-byte signed reply, original
+12-second/32768-byte core call, 4000-byte memory, 12000-byte prepared prompt,
+128 synthetic journal rows and maximum 30-second preparation TTL. Original
+dialogue is not silently truncated; an oversized prepared prompt fails closed.
+Retrieved text remains untrusted reference data. Echo checks retain the original
+credential-output guard without reading credential values into this workspace.
 
-`MIO_YUEXI_MEMORY_PILOT=synthetic-v1` is the only activation value. It is absent
-in runtime configuration revision 9. Only conversation
-`memory_v2_synthetic_20261126` registers chat requests even with that flag set.
-Other conversations, status and clear keep the existing path.
+Revocation linearizes at Sites permit consumption. A revoke before that point
+denies commit. An already admitted in-flight request may race a later revoke;
+the database transaction and model network send are not atomic. No stronger
+cancellation guarantee or production approval is claimed.
 
-`/api/yuexi/dispatch` rejects all callbacks while the flag is off. When on,
-it authenticates domain-separated HMAC and exact fields. A callback binds owner,
-request key, exact envelope hash, existing forwarding nonce, phase, timestamp
-and a new challenge. It queries the authoritative grant on every context check.
-An atomic SQL UPDATE authorizes and consumes dispatch once, against the current
-grant revision, expiry and enabled state. Replies are signed and challenge-bound.
-Requests and decisions carry no memory text. Existing platform private access
-remains required in addition to HMAC; no public listener or audience change.
+## Source and deployment
 
-`fresh_context.py` wraps the existing generation caller after admission. It
-uses PR #67's actual YuexiContextBridge and fixed Yuexi/private MemoryReader.
-The adapter's 4000-byte memory/12000-byte total prompt and existing 256-token
-E5 query limit remain in effect. Original dialogue is preserved. Memory-read
-failure uses the existing prompt only after fresh dispatch authorization;
-authorization or callback transport failure never invokes generation.
-Optional signed `memory_status` receipts are validated by the existing client.
+- Core PR #67: 0192c324f8fd4c9ebb549e98fb9f658a45ef499b. core-manifest.json
+  verifies seven reused modules before installing a root-owned minimal snapshot.
+- Sites pilot v29: c36daed340785c076afbfa52b512fa020958e96f; deployment
+  appgdep_6b07ee47a5c88191b5f802bc969aa089 succeeded at environment revision 10.
+  Subsequent source preserves echo checks and byte/string signing compatibility.
+- Existing agent.py unchanged: SHA-256
+  fa6aef18493a3e6752ebb90697db5d3e6e43599349adcb9a5bd77d5ebdd22cf3.
+- service.py changes only the handler import. Original SHA-256
+  5bfcdca4a0179e3fb542e083bb612476791a172cbb87793a2221adbaa3b3fc2b;
+  installed f251ed82179ff89443463244dc5c72c5823e74ebc47562c6ebcd727ae670509b.
+- Verified existing E5 venv reused; ProtectSystem=strict, ProtectHome=read-only
+  and NoNewPrivileges=yes retained. The dedicated drop-in adds write access only
+  to /var/lib/mio-yuexi-v2-pilot. No production memory path is granted.
 
-The service has **not yet been wired to this wrapper**. The wrapper must receive
-the existing authenticated raw bytes/nonce and protected runtime credentials;
-never pass them through model arguments. It must wrap the existing caller
-without replacing handle's signature checks, admission, deduplication or task DB.
-Persist receipt semantics for replay must be explicitly tested during service wiring.
+## Test evidence
 
-## Actual verification
+67 Node tests passed (61 prior plus six new cases), TypeScript and build passed.
+Real SQLite tests cover revoke/expiry/regrant between phases, wrong owner,
+concurrent calls, response loss/receipt reconciliation, signature corruption,
+expiration and persistent replay. These grant mutations use isolated databases,
+not the user's live authorization.
 
-- 61 control-center Node tests passed, including four new real-SQL/signature
-  tests for exact identity/hash, one-time dispatch, revocation, expiration,
-  revoke/regrant, saved preferences and forwarding compatibility.
-- TypeScript check and production build passed. UI unchanged; no browser
-  logged-in grant acceptance claimed.
-- Five Python tests passed locally against the exact PR's real MemoryReader,
-  FactStore, ContextStore and YuexiContextBridge, with synthetic embedder and
-  signed callback-transport fixture. No live authorization or model claim.
-- Same five tests passed on Tencent: job
-  `e098fe00-2ef0-4169-b479-347383688c9e` (0.127s).
-- Isolated adapter staged at
-  `/home/ubuntu/memory-v2-sites-pilot-20261126/fresh_context.py`, job
-  `1b1fbb4a-1f70-4a45-900a-59c597886a5b`.
-- Current service still runs `/usr/bin/python3 /opt/mio-yuexi/service.py` as
-  ubuntu. System Python lacks onnxruntime, numpy and memory_core, job
-  `625732a0-7a92-407d-b926-8fd215fe12e0`. Existing isolated E5 venv is at
-  `/home/ubuntu/yuexi-embedding-pilot.tCM0C7/venv`.
+Seven Tencent tests passed with actual pinned E5, real V2 modules and original
+admission, with a generation fixture: job 87efb557-59e9-4505-9458-4fff7031e132,
+2.003 seconds. Covers signatures, owner/body/revision/nonce, expiry, replay,
+uncertainty, stale index, empty catalog, byte-key compatibility and echo guard.
+These are distinct from live model acceptance below.
 
-## Blocking gates / continuation
+Actual dedicated yuexi_chat request v2-two-phase-live-question-20261126-001:
+question `霜桥的代号是什么？只回复代号；没有相关记忆就说不知道。` contained no answer.
+Returned done, `{"analysis": "青瓷9064", "finish_reason": "stop"}`,
+memory_status=included, measured tool wall time 5214ms. Identical retry returned
+the same receipt. Changed text under the same key returned request_key_conflict.
+Journal evidence found one done row for that test, removed prepared prompt,
+no other-scope code and unchanged synthetic database (job
+94b9a367-a47a-4137-928c-1e6fd439da32).
 
-1. Verify protected machine access from Tencent to this private Sites callback.
-   No machine credential values have been copied into source, docs or commands.
-   Provision/reuse supported service access through a protected channel; do not
-   open the Site, weaken identity, or reuse management authorization as a grant.
-2. Prepare a reviewed service hook and isolated compatible runtime using verified
-   E5 assets. Bind one synthetic-only read-only catalog; no production store
-   permissions. Preserve the original service/socket and transport limits.
-3. Verify an actual question-only dedicated yuexi_chat request, with a new
-   conversation and no answer in its prompt. Require actual response and signed
-   included/empty/unavailable receipt. Verify identity, replay, revoked/expired
-   grants (including live UI), stale index, byte/token budget and network failure.
-4. Define revocation linearization precisely. A consumed callback authorizes one
-   dispatch but is not an atomic transaction with the subsequent external model
-   call. A revoke after permit consumption can race that call. Do not claim
-   stronger cancellation or enable production until this boundary is accepted
-   and verified. A stale signed envelope alone never establishes fresh authority.
-5. Keep the pilot off after tests; actual memory migration and production
-   activation require the separate approval specified in the upstream handoff.
+An unrelated fictional question returned 不知道 with memory_status=included:
+this is NOT an empty-retrieval pass. E5 still retrieved an unrelated record;
+relevance tuning remains a production-quality concern.
 
-## Rollback
+A true-empty test temporarily selected an empty indexed synthetic catalog.
+Request v2-two-phase-live-emptycatalog-20261126-001 asked
+`虚构星球“纸鲸七号”的地表重力是多少？没有相关记忆就只回复不知道。`
+and returned done, `{"analysis": "不知道", "finish_reason": "stop"}`,
+memory_status=empty. The original fixture was restored byte-for-byte in job
+78db4ee9-f84f-45ea-84d4-173468f58b26. Fixture SHA-256:
+5c139c18a443a0a240a6ddf833c53e5b40dc9c0d03cee46a99ca28e038991bbf.
 
-Leave/remove the pilot activation variable first; verify callback rejection and
-normal chat. No current Tencent service rollback is needed because it was not
-modified. Before later service wiring, save byte-verified service/unit backups
-and test restoration. Sites v27 is the prior source baseline. Migration 0008 is
-additive; old code can ignore the extra table/column. Do not drop data or alter
-other approval tables as part of rollback.
+## Final disable and remaining work
+
+After tests, Tencent disable sets its pilot flag to disabled and restarts;
+Sites removes MIO_YUEXI_MEMORY_PILOT (configuration revision 11) and deploys
+the final default-off version. Verify both controls and normal status before
+reporting completion. MemOperator remains off; no real memory was migrated.
+
+The user's live grant/preferences were preserved. Live revoke/regrant/expiry UI
+checks, full core repository regression, rollback rehearsal, retrieval-quality
+acceptance and explicit production approval remain separate gates.
+
+Original service backup: /opt/mio-yuexi/v2-backup-20261126 (root-only).
+deploy_two_phase.py rollback verifies hashes, restores service.py and removes
+only its own drop-in. Rollback is prepared, not rehearsed. Do not delete journal
+tombstones to defeat replay or drop other authorization data.
+
+The first install stopped before service switching because the executor's 0077
+umask made new code directories inaccessible to ubuntu. Explicit 0755 directories
+and 0644 modules fixed it; successful install job
+60cb534c-a2e2-458f-ac1e-e33944e1de18. An oversized test-file command was rejected
+before execution and replaced by a focused edit within the unchanged limits.
+No task/file cap or security policy was changed.

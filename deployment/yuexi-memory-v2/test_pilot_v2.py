@@ -47,11 +47,11 @@ class Tests(unittest.TestCase):
         self.assertNotIn('赤铜3187',params['arguments']['prompt'])
         return dict(content=[dict(type='text',text='青瓷9064')])
 
-    def invoke(self,phase,*,b=None,wrong=False,**extra):
+    def invoke(self,phase,*,b=None,wrong=False,wire_value=VALUE,**extra):
         raw=json.dumps(dict(protocol='yuexi-memory-v2',phase=phase,timestamp=self.now,
             binding=asdict(b or self.binding),**extra),ensure_ascii=False,separators=(',',':')).encode()
         signature=hmac.new(VALUE.encode(),('mio-yuexi-'+phase+'-v2\n').encode()+raw,hashlib.sha256).hexdigest()
-        return process(raw,'0'*64 if wrong else signature,VALUE,self.root/'tasks.db','synthetic-core-value',
+        return process(raw,'0'*64 if wrong else signature,wire_value,self.root/'tasks.db','synthetic-core-value',
             now=self.now,caller=self.caller,state_dir=self.root/'pilot',memory_reader=self.reader)
 
     def prepare(self,**kwargs):
@@ -104,6 +104,16 @@ class Tests(unittest.TestCase):
         self.reader=MemoryReader(path,self.embed,'yuexi','private')
         self.assertEqual(self.prepare()['memory_status'],'empty')
         self.assertEqual(self.calls,0)
+
+    def test_credential_echo_never_enters_receipt(self):
+        p=self.prepare()
+        self.caller=lambda *a:dict(content=[dict(type='text',text='synthetic-core-value')])
+        r=self.commit(p)
+        self.assertEqual(r['state'],'uncertain');self.assertIsNone(r['answer'])
+
+    def test_existing_byte_key_representation(self):
+        p=self.invoke('prepare',original=self.original,expires=self.now+20,wire_value=VALUE.encode())
+        self.assertEqual(p['state'],'prepared');self.assertEqual(self.calls,0)
 
 
 if __name__=='__main__':unittest.main()
