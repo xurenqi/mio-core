@@ -2,6 +2,7 @@ import {env} from 'cloudflare:workers';
 import {actor} from './control-server';
 import {callRemeTask,invalidateReme} from './reme-task-client.mjs';
 import {testRemeAuthorization} from './reme-acceptance.mjs';
+import {contextSettings} from './context-settings';
 const key={type:'string',pattern:'^[A-Za-z0-9_-]{8,80}$'};
 const id={type:'string',pattern:'^[a-f0-9]{32}$'};
 export const REME_TASK_TOOLS=[
@@ -14,6 +15,7 @@ export async function remeTaskTool(request:Request,name:string,args:unknown){
  const owner=await actor(request);
  const b=env as typeof env & {MIO_YUEXI_SECRET?:string;MIO_REME_TASKS?:string};
  if(!b.MIO_YUEXI_SECRET)throw Error('yuexi_unavailable');
+ if(name==='yuexi_context_settings')return contextSettings(owner,(args as {settings?:unknown})?.settings??null);
  if(name==='yuexi_task_acceptance')return testRemeAuthorization({db:b.DB,owner,secret:b.MIO_YUEXI_SECRET,args,enabled:b.MIO_REME_TASKS==='synthetic-v1'});
  if(b.MIO_REME_TASKS==='readonly-v1'&&name==='yuexi_task_submit'&&(args as {scope?:string})?.scope!=='read')return {state:'read_only',answer:null};
  return callRemeTask({db:b.DB,owner,secret:b.MIO_YUEXI_SECRET,name,args,enabled:['synthetic-v1','readonly-v1'].includes(b.MIO_REME_TASKS||'')});
