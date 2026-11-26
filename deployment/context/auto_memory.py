@@ -30,7 +30,7 @@ def setting(db, owner):
     ).fetchone()
 
 
-def set_enabled(owner, grant_epoch, enabled):
+def set_enabled(owner, grant_epoch, enabled, expected_revision):
     """Called by the trusted authorization handler with its current grant epoch."""
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
@@ -39,6 +39,8 @@ def set_enabled(owner, grant_epoch, enabled):
             raise PermissionError("stale authorization")
         if current and current["enabled"] == enabled and current["grant_epoch"] == grant_epoch:
             return dict(current)
+        if (current["revision"] if current else 0) != expected_revision:
+            raise PermissionError("automatic memory settings changed")
         watermark = db.execute(
             "SELECT COALESCE(MAX(id), 0) FROM turns WHERE owner=?", (owner,)
         ).fetchone()[0]
@@ -48,6 +50,22 @@ def set_enabled(owner, grant_epoch, enabled):
             (owner, enabled, grant_epoch, revision, watermark),
         )
         return dict(setting(db, owner))
+
+
+def authorization(owner, grant_epoch, enabled=None, expected_revision=None):
+    """Expose state without treating a grant renewal as an automatic opt-in."""
+    if enabled is not None:
+        if type(enabled) is not bool or type(expected_revision) is not int:
+            raise ValueError("invalid automatic memory settings")
+        current = set_enabled(owner, grant_epoch, enabled, expected_revision)
+    else:
+        with closing(connect()) as db:
+            row = setting(db, owner)
+            current = dict(row) if row else None
+    return {
+        "enabled": bool(current and current["enabled"] and current["grant_epoch"] == grant_epoch),
+        "revision": current["revision"] if current else 0,
+    }
 
 
 def verified_sources(db, owner, conversation, generation, source_sha, watermark):
