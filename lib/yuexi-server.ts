@@ -1,6 +1,6 @@
 import {env} from 'cloudflare:workers';
 import {actor} from './control-server';
-import {callYuexi, setYuexiGrant} from './yuexi-client.mjs';
+import {callYuexi, setYuexiGrant, getYuexiGrant, yuexiGrantActive, parseYuexiGrantForm} from './yuexi-client.mjs';
 
 const key = {type:'string',pattern:'^[A-Za-z0-9_-]{8,80}$'};
 const conversation = {type:'string',pattern:'^[A-Za-z0-9_-]{8,80}$'};
@@ -23,7 +23,7 @@ export async function yuexiTool(request:Request,name:string,args:unknown) {
 const siteOrigin = 'https://mio-core-control.xuren-qib.chatgpt.site';
 const headers = {
   'content-type':'text/html; charset=utf-8','cache-control':'private, no-store',
-  'content-security-policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+  'content-security-policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'unsafe-inline'"
 };
 
 export async function yuexiAuthorization(request:Request) {
@@ -35,14 +35,22 @@ export async function yuexiAuthorization(request:Request) {
       const type = request.headers.get('content-type')?.split(';')[0];
       if (type !== 'application/x-www-form-urlencoded') return new Response(null,{status:400});
       const body = await request.text();
-      if (body !== 'action=authorize' && body !== 'action=revoke') return new Response(null,{status:400});
-      await setYuexiGrant(env.DB,owner,body==='action=authorize',now);
+      if (body.length > 256) return new Response(null,{status:400});
+      let input;
+      try {input = parseYuexiGrantForm(body);} catch {return new Response(null,{status:400});}
+      await setYuexiGrant(env.DB,owner,input,now);
       return new Response(null,{status:303,headers:{location:siteOrigin+'/yuexi','cache-control':'no-store'}});
     }
-    const active = await env.DB.prepare('SELECT expires FROM yuexi_grants WHERE owner=? AND expires>?')
-      .bind(owner,now).first<{expires:number}>();
-    const status = active ? '授权有效，截止 '+new Date(active.expires*1000).toISOString() : '尚未授权或授权已过期';
-    return new Response(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>月汐授权</title><main><h1>月汐授权</h1><p>${status}</p><p>授权仅限月汐对话和状态查询，有效期 8 小时。</p><form method="post"><button name="action" value="authorize">授权 8 小时</button> <button name="action" value="revoke">撤销授权</button></form></main></html>`,{headers});
+    if (request.method !== 'GET') return new Response(null,{status:405});
+    const grant = await getYuexiGrant(env.DB,owner);
+    const active = yuexiGrantActive(grant,now);
+    const status = active ? (grant.limited === 0 ? '长期授权有效，直到你主动撤销' :
+      '限时授权有效，截止 '+new Date(grant.expires*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+'（北京时间）') : '尚未授权、已撤销或授权已过期';
+    const options = [[0,'0 分钟（立即撤销）'],[60,'1 小时'],[240,'4 小时'],[480,'8 小时'],[1440,'24 小时'],[10080,'7 天'],[43200,'30 天']]
+      .map(([value,label])=>`<option value="${value}"${grant.minutes===value?' selected':''}>${label}</option>`).join('');
+    return new Response(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>月汐独立授权</title><style>
+body{font:16px/1.6 system-ui,sans-serif;background:#f4f6fb;color:#202438;margin:0;padding:24px}main{max-width:520px;margin:5vh auto;background:white;border:1px solid #dce0ec;border-radius:20px;padding:28px}h1{font-size:26px;margin-top:0}label{display:block;margin:20px 0 8px}input{width:20px;height:20px;vertical-align:middle;accent-color:#6252b5}select,button{font:inherit;padding:12px;border-radius:10px;border:1px solid #bbc0d2}select{width:100%;background:white}button{cursor:pointer;background:#6252b5;color:white;margin:10px 8px 0 0}button.secondary{background:white;color:#34394e}p{overflow-wrap:anywhere}.status{background:#f0edf9;padding:14px;border-radius:10px}.hint{color:#555d70;font-size:14px}
+</style><main><h1>月汐独立授权</h1><p class="status">${status}</p><p>仅用于月汐对话和状态查询。</p><form method="post"><label><input type="checkbox" name="limited"${grant.preference_limited?' checked':''}> 限时授权</label><label for="minutes">授权时长</label><select id="minutes" name="minutes">${options}</select><p class="hint">关闭限时授权后，点击「授权」即可长期使用，直到主动撤销。0 分钟在任何模式下均立即撤销。</p><button name="action" value="authorize">授权</button><button class="secondary" name="action" value="save">保存偏好</button><p class="hint">保存偏好不改变已有授权；选择 0 分钟保存会立即撤销。</p></form><form method="post"><button class="secondary" name="action" value="revoke">撤销授权</button></form></main></html>`,{headers});
   } catch {
     return new Response(null,{status:403});
   }
