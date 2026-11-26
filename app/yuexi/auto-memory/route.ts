@@ -8,7 +8,8 @@ const origin = 'https://mio-core-control.xuren-qib.chatgpt.site';
 const headers = {
   'content-type': 'text/html; charset=utf-8',
   'cache-control': 'private, no-store',
-  'referrer-policy': 'no-referrer',
+  // Keep the Origin header on same-origin form POSTs without sending cross-origin referrers.
+  'referrer-policy': 'same-origin',
   'content-security-policy': "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 
@@ -17,9 +18,11 @@ async function handle(request: Request) {
     const owner = await actor(request);
     let settings = null;
     if (request.method === 'POST') {
-      if (request.headers.get('origin') !== origin ||
-          request.headers.get('content-type')?.split(';')[0] !== 'application/x-www-form-urlencoded') {
-        return new Response('请求被拒绝', { status: 403, headers });
+      if (request.headers.get('origin') !== origin) {
+        return new Response('请从控制中心的自动日常记忆设置页提交。', { status: 403, headers });
+      }
+      if (request.headers.get('content-type')?.split(';')[0] !== 'application/x-www-form-urlencoded') {
+        return new Response('表单格式无效。', { status: 415, headers });
       }
       const body = await request.text();
       if (body.length > 96) return new Response('输入过长', { status: 400, headers });
