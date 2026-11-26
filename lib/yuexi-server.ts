@@ -1,6 +1,7 @@
 import {env} from 'cloudflare:workers';
 import {actor} from './control-server';
 import {remeTaskTool,notifyRemeGrantChange} from './reme-task-server';
+import {remeChat} from './reme-chat.mjs';
 import {normalizeYuexiArguments} from './yuexi-protocol.mjs';
 import {callYuexi, setYuexiGrant, getYuexiGrant, yuexiGrantActive, parseYuexiGrantForm} from './yuexi-client.mjs';
 
@@ -16,7 +17,7 @@ export const YUEXI_TOOLS = [
 
 export async function yuexiTool(request:Request,name:string,args:unknown) {
   const owner = await actor(request);
-  const bindings = env as typeof env & {MIO_YUEXI_SECRET?:string; MIO_YUEXI_MEMORY_PILOT?:string};
+  const bindings = env as typeof env & {MIO_YUEXI_SECRET?:string; MIO_YUEXI_MEMORY_PILOT?:string;MIO_REME_CHAT?:string;MIO_REME_TASKS?:string};
   const secret = bindings.MIO_YUEXI_SECRET;
   if (!secret) throw Error('yuexi_unavailable');
   const normalized=normalizeYuexiArguments(name,args);
@@ -26,9 +27,13 @@ export async function yuexiTool(request:Request,name:string,args:unknown) {
     const result=await remeTaskTool(request,command.tool,command.args);
     return {state:['authorization_required','disabled','request_key_conflict'].includes(result.state)?result.state:'done',answer:JSON.stringify(result),task:result};
   }
-  return callYuexi({db:bindings.DB,owner,secret,tool:name,args,
+  if(bindings.MIO_REME_CHAT==='readonly-v1'&&bindings.MIO_REME_TASKS==='readonly-v1'&&normalized.operation==='chat')
+    return remeChat({db:bindings.DB,owner,secret,request:normalized});
+  const result=await callYuexi({db:bindings.DB,owner,secret,tool:name,args,
     freshAuthorization:bindings.MIO_YUEXI_MEMORY_PILOT==='synthetic-v1',
     twoPhase:bindings.MIO_YUEXI_MEMORY_PILOT==='synthetic-v2'});
+  if(normalized.operation==='clear'&&'conversation_id' in normalized&&bindings.DB&&result.state==='done')await bindings.DB.prepare("UPDATE yuexi_chat_runs SET state='cleared',result_json=? WHERE owner=? AND conversation=?").bind(JSON.stringify({state:'cleared',answer:null}),owner,normalized.conversation_id).run();
+  return result;
 }
 
 const siteOrigin = 'https://mio-core-control.xuren-qib.chatgpt.site';
