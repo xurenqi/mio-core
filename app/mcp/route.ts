@@ -36,7 +36,7 @@ export async function POST(request: Request) {
   const name = message.params?.name;
   const args = message.params?.arguments ?? {};
   if(REME_TASK_TOOLS.some(t=>t.name===name)){
-    try{const data=await remeTaskTool(request,name,args);return reply(id,{isError:['authorization_required','disabled','request_key_conflict'].includes(data.state),content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data});}
+    try{const data=await remeTaskTool(request,name,args);return reply(id,{isError:['authorization_required','disabled','request_key_conflict','read_only','failed','uncertain'].includes(data.state),content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data});}
     catch{return reply(id,{isError:true,content:[{type:'text',text:'任务操作被拒绝或结果未确认；请查询原任务，勿重放执行。'}]});}
   }
   if(YUEXI_TOOLS.some(t=>t.name===name)) {
