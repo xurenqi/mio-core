@@ -10,6 +10,7 @@ def connect():
  CREATE TABLE IF NOT EXISTS turns(id INTEGER PRIMARY KEY,owner TEXT,conversation TEXT,generation INTEGER,request_key TEXT,user TEXT,assistant TEXT,created REAL,UNIQUE(owner,request_key));
  CREATE TABLE IF NOT EXISTS summaries(id INTEGER PRIMARY KEY,owner TEXT,conversation TEXT,generation INTEGER,revision INTEGER,parent INTEGER,text TEXT,covered_ids TEXT,source_sha TEXT,through_turn INTEGER,created REAL);
  CREATE TABLE IF NOT EXISTS clears(owner TEXT,request_key TEXT,conversation TEXT,generation INTEGER,created REAL,PRIMARY KEY(owner,request_key));''')
+ if 'input_ids' not in {r[1] for r in d.execute('PRAGMA table_info(summaries)')}:d.execute('ALTER TABLE summaries ADD COLUMN input_ids TEXT')
  return d
 def session(d,owner,conversation):
  d.execute('INSERT OR IGNORE INTO sessions(owner,conversation) VALUES(?,?)',(owner,conversation))
@@ -39,10 +40,10 @@ def load(owner,conversation):
 def commit(owner,conversation,s,parent,result,rows):
  source=[r for r in rows if r['id'] in result.covered_ids]
  if [r['id'] for r in source]!=list(result.covered_ids):raise ValueError('summary source mismatch')
- digest=hashlib.sha256(json.dumps(source,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+ digest=hashlib.sha256(json.dumps({'messages':rows,'previous_summary':parent['source_sha'] if parent else None},ensure_ascii=False,sort_keys=True).encode()).hexdigest()
  through=int(result.covered_ids[-1].split(':')[0])
  with connect() as d:
   d.execute('BEGIN IMMEDIATE');current=session(d,owner,conversation)
   if current['generation']!=s['generation'] or current['revision']!=s['revision']:raise PermissionError('session changed during summary')
-  d.execute('INSERT INTO summaries(owner,conversation,generation,revision,parent,text,covered_ids,source_sha,through_turn,created) VALUES(?,?,?,?,?,?,?,?,?,?)',(owner,conversation,s['generation'],s['revision'],parent['id'] if parent else None,result.summary,json.dumps(result.covered_ids),digest,through,time.time()))
+  d.execute('INSERT INTO summaries(owner,conversation,generation,revision,parent,text,covered_ids,source_sha,through_turn,created,input_ids) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(owner,conversation,s['generation'],s['revision'],parent['id'] if parent else None,result.summary,json.dumps(result.covered_ids),digest,through,time.time(),json.dumps([r['id'] for r in rows])))
  return digest

@@ -4,7 +4,7 @@ import ast,copy,hashlib,json,os,pwd,shutil,sqlite3,subprocess
 APP=Path('/opt/mio-yuexi/reme');STAGE=Path('/home/ubuntu/yuexi-context-deploy-20261126')
 BACK=Path('/opt/mio-yuexi/context-backup-20261126');STATE=Path('/var/lib/mio-yuexi-reme')
 AGENT=Path('/opt/mio-yuexi/agent.py');CORE=Path('/home/ubuntu/.local/share/yuexi-core-settings/server.py')
-FILES=['context_adapter.py','context_store.py','context_model.py','context_runtime.py','chat_adapter.py','core_instructions.txt','identity.txt']
+FILES=['context_adapter.py','context_store.py','context_model.py','context_runtime.py','summary_core.py','chat_adapter.py','core_instructions.txt','identity.txt']
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 def service(action,units):subprocess.run(['systemctl',action,*units],check=True)
 assert os.geteuid()==0 and not BACK.exists()
@@ -49,11 +49,11 @@ try:
  core=core.replace('    fields = TOOLS[name][1]\n',"    fields = TOOLS[name][1]\n    if name=='yuexi_analyze' and isinstance(args,dict) and isinstance(args.get('prompt'),str) and args['prompt'].startswith(('[REME_TASK_PLAN_V1]\\n','[YUEXI_CONTEXT_SUMMARY_V1]\\n')):fields={'prompt':48000}\n",1)
  task_call=next(n for n in ast.walk(tree) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='_task_plan')
  call=copy.deepcopy(task_call);call.func=ast.Name(id='_context_summary',ctx=ast.Load());call.args[2]=ast.parse("args['prompt'][len('[YUEXI_CONTEXT_SUMMARY_V1]\\n'):]",mode='eval').body
- hook="        if args['prompt'].startswith('[YUEXI_CONTEXT_SUMMARY_V1]\\n'):\n            from pathlib import Path as _ContextPath\n            if _ContextPath('/opt/mio-yuexi/reme/enabled').read_text().strip()!='formal-readonly':raise ValueError('context disabled')\n            from context_model import core_summary as _context_summary\n            return "+ast.unparse(call)+'\n'
+ hook="        if args['prompt'].startswith('[YUEXI_CONTEXT_SUMMARY_V1]\\n'):\n            from pathlib import Path as _ContextPath\n            if _ContextPath('/opt/mio-yuexi/reme/enabled').read_text().strip()!='formal-readonly':raise ValueError('context disabled')\n            from summary_core import core_summary as _context_summary\n            return "+ast.unparse(call)+'\n'
  needle="        if args['prompt'].startswith('[REME_TASK_PLAN_V1]\\n'):\n";assert core.count(needle)==1
  core=core.replace(needle,hook+needle)
  main=next(n for n in ast.parse(core).body if isinstance(n,ast.If) and '__name__' in ast.unparse(n.test))
- lines=core.splitlines(keepends=True);lines[main.lineno-1:main.lineno-1]=["import sys as _context_sys\nif '/opt/mio-yuexi/reme' not in _context_sys.path:_context_sys.path.insert(0,'/opt/mio-yuexi/reme')\nimport context_model as _context_warmup\n"]
+ lines=core.splitlines(keepends=True);lines[main.lineno-1:main.lineno-1]=["import sys as _context_sys\nif '/opt/mio-yuexi/reme' not in _context_sys.path:_context_sys.path.insert(0,'/opt/mio-yuexi/reme')\nimport summary_core as _context_warmup\n"]
  core=''.join(lines)
  def defs(s):return {n.name:ast.dump(n,include_attributes=False) for n in ast.parse(s).body if isinstance(n,(ast.FunctionDef,ast.ClassDef))}
  old,new=defs(CORE.read_text()),defs(core);assert old.keys()==new.keys() and all(old[n]==new[n] for n in old if n!='invoke')
