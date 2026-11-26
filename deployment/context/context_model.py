@@ -29,11 +29,27 @@ class SummaryModel:
  async def count_tokens(self,messages,tools=None):
   return 12+sum(count_text(m.get_text_content())+6 for m in messages)+(count_text(json.dumps(tools)) if tools else 0)
  async def generate_structured_output(self,messages,structured_model):
-  payload={'messages':[{'role':getattr(m,'role','user'),'content':m.get_text_content()} for m in messages],'schema':structured_model.model_json_schema()}
-  if self.caller is None:raise RuntimeError('summary transport disabled')
-  obj=await asyncio.to_thread(self.caller,payload)
-  parsed=structured_model.model_validate(obj)
-  return StructuredResponse(content=parsed.model_dump())
+  self.diagnostic={'stage':'request_contract','message_types':list({type(m).__name__ for m in messages})}
+  try:
+   schema=structured_model if isinstance(structured_model,dict) else structured_model.model_json_schema()
+   payload={'messages':[{'role':getattr(m,'role','user'),'content':m.get_text_content()} for m in messages],'schema':schema}
+   if self.caller is None:raise RuntimeError('summary transport disabled')
+   self.diagnostic['stage']='provider'
+   obj=await asyncio.to_thread(self.caller,payload)
+   self.diagnostic['stage']='response_schema'
+   if isinstance(structured_model,dict):
+    if not isinstance(obj,dict) or any(k not in obj for k in structured_model.get('required',[])):raise ValueError('summary schema fields')
+    for k,v in structured_model.get('properties',{}).items():
+     if k in obj and v.get('type')=='string' and not isinstance(obj[k],str):raise ValueError('summary schema type')
+    return StructuredResponse(content=obj)
+   parsed=structured_model.model_validate(obj)
+   return StructuredResponse(content=parsed.model_dump())
+  except Exception as e:
+   self.diagnostic['error_type']=type(e).__name__
+   if isinstance(e,AttributeError):self.diagnostic['attribute']=getattr(e,'name',None)
+   if isinstance(e,ValueError) and str(e) in ('summary schema fields','summary schema type','truncated summary','summary payload'):self.diagnostic['reason']=str(e)
+   raise
+
 def provider(caller,payload):
  c=settings()
  if c.get('glm_enabled'):

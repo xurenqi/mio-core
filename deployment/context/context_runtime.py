@@ -35,11 +35,12 @@ def compress_action(q,owner,jid,attempt,permit,core_token):
  async def permitted():
   r=q.job(owner,jid);q.auth(owner,'read',r['epoch'])
   return r['state']=='running' and r['attempt']==attempt and time.time()<permit['expires']
- result=asyncio.run(compact(rows,a['text'] if a else '',model=SummaryModel(lambda payload:provider(deepseek,payload)),permit=permitted,budget=state['context']['budget'],reserve=min(settings()['reserve'],state['context']['budget']//4),timeout=9))
+ model=SummaryModel(lambda payload:provider(deepseek,payload))
+ result=asyncio.run(compact(rows,a['text'] if a else '',model=model,permit=permitted,budget=state['context']['budget'],reserve=min(settings()['reserve'],state['context']['budget']//4),timeout=9))
  with q.tx():
   r=q.job(owner,jid);g=q.one('SELECT * FROM grants WHERE owner=?',owner)
   if r['state']!='running' or r['attempt']!=attempt or not g or not g['active'] or g['epoch']!=r['epoch']:return
-  state=q.data(jid);state['context']['summary_calls']=result.model_calls;state['context']['status']=result.status
+  state=q.data(jid);state['context']['summary_calls']=result.model_calls;state['context']['status']=result.status;state['context']['diagnostic']=getattr(model,'diagnostic',{})
   if result.status!='compacted':
    state['error']='context_summary_'+result.status;q.save_data(jid,state)
    q.db.execute("UPDATE jobs SET state='failed',attempt=NULL WHERE id=?",(jid,));return

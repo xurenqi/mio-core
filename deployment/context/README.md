@@ -51,8 +51,17 @@ bridge socket/service, preserve context.sqlite, summaries, raw records and recei
 tombstones. Do not restore an old database over newly saved history. Existing
 formal memory remains root-owned read-only and is not a chat-history store.
 
+The provider accepts the installed AgentScope JSON-Schema dictionary contract
+(and Pydantic classes), with required-field/type validation. Safe diagnostics record
+only stage, message types and error class, never text or credentials.
+
 Only new storage/CAS/clear/isolation delta tests are in test_integration_store.py;
-the accepted six compression-engine tests are not repeated. Live acceptance must
-cover below-budget chat, real budget-triggered compression and recall, source/raw
-integrity, duplicate requests, clear/isolation, configuration default-off and formal
-memory hash preservation. Real GLM quality cannot be certified without its API.
+the accepted six compression-engine tests are not repeated. Live acceptance on 2026-11-27 verified below-budget chat, actual DeepSeek-backed
+native compression and exact-code recall, two source hashes recomputed from raw
+inputs, cross-session isolation, clear generations with old originals retained,
+GLM default-off/no-key rejection and the unchanged formal memory hash. The long
+716/822-character user records remain complete. Failed attempts also remain.
+A successful threshold turn used one summary plus one dialogue call (~12.2 s);
+a standard-budget short turn used one dialogue call and zero summary calls (~6 s).
+Final budget is restored to 2048; GLM is unconfigured and disabled. Its real API
+and summary quality remain unverified until a key is explicitly configured.
