@@ -58,7 +58,8 @@ def read_layer(owner, root, args):
             instructions = operator_instructions()
             return {"text": instructions.core if layer == "L0" else instructions.identity}
         if layer == "L2":
-            file = APP / "l2_index.txt"
+            from memory_change_job import L2_PATH
+            file = root / "workspace" / L2_PATH
             try:
                 with file.open(encoding="utf-8") as stream:
                     content = stream.read(L2_CHARACTER_LIMIT + 1)

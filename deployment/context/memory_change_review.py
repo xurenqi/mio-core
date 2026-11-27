@@ -13,8 +13,7 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def reserve(owner, job_id, epoch, proposal):
-    """Persist the exact reviewed payload outside the live memory directory."""
+def stage(owner, job_id, epoch, proposal):
     proposal_sha = digest(proposal)
     with closing(context_store.connect()) as db, db:
         db.execute(
@@ -28,13 +27,25 @@ def reserve(owner, job_id, epoch, proposal):
         ).fetchone()
         if row["grant_epoch"] != epoch or row["proposal_sha"] != proposal_sha:
             raise PermissionError("candidate binding changed")
-        if row["status"] != "pending":
-            return row["status"]
-        updated = db.execute(
+        return row["status"]
+
+
+def begin(owner, job_id, epoch, proposal, *, allow_waiting=False):
+    with closing(context_store.connect()) as db, db:
+        result = db.execute(
             """UPDATE layer_change_candidates SET status='reviewing'
-            WHERE owner=? AND job_id=? AND status='pending'""", (owner, job_id),
+            WHERE owner=? AND job_id=? AND grant_epoch=? AND proposal_sha=?
+              AND (status='pending' OR (? AND status='waiting_glm'))""",
+            (owner, job_id, epoch, digest(proposal), allow_waiting),
         )
-        return "reserved" if updated.rowcount == 1 else "already_reserved"
+        return result.rowcount == 1
+
+
+def reserve(owner, job_id, epoch, proposal):
+    status = stage(owner, job_id, epoch, proposal)
+    if status == "pending":
+        return "reserved" if begin(owner, job_id, epoch, proposal) else "already_reserved"
+    return status
 
 
 def review(proposal, active_documents):
