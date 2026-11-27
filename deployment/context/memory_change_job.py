@@ -96,7 +96,7 @@ def stage_result(queue, job_id, data, status, next_kind=None):
     return {"formal_change": status}
 
 
-def run(queue, owner, job_id, attempt, permit, root, tool_call):
+def run(queue, owner, job_id, attempt, permit, root, tool_call, supplement=None):
     data = queue.data(job_id)
     epoch = queue.job(owner, job_id)["epoch"]
     original = data["candidate_job"]
@@ -144,16 +144,41 @@ def run(queue, owner, job_id, attempt, permit, root, tool_call):
             raise PermissionError("formal change authorization expired")
 
     if data["kind"] == REVIEW:
+        exchange = data.get("evidence_exchange", [])
+        cognition = proposal.get("cognition")
+        mode = data.get("evidence_phase", "review")
         with queue.tx():
             check()
             docs = corpus(root)
-            decision = "rejected" if docs is None else None
-            if not review.begin(owner, original, epoch, proposal, allow_waiting=True):
-                raise PermissionError("candidate already reviewed")
+            if mode == "review" and not exchange:
+                if not review.begin(owner, original, epoch, proposal, allow_waiting=True):
+                    raise PermissionError("candidate already reviewed")
+            elif status != "reviewing":
+                raise PermissionError("evidence exchange no longer active")
         try:
-            reason = None
-            if decision is None:
+            decision, reason = None, None
+            next_mode = None
+            if docs is None:
+                decision = "rejected"
+            elif mode == "supplement":
+                if not cognition or supplement is None or not exchange:
+                    raise PermissionError("supplement not authorized")
+                # Search only the proposal's original owner's completed conversation generation.
+                with closing(context_store.connect()) as db:
+                    rows = db.execute(
+                        """SELECT id, substr(user,1,500) AS user FROM turns
+                        WHERE owner=? AND conversation=? AND generation=? AND assistant IS NOT NULL
+                        ORDER BY id DESC LIMIT 5""",
+                        (owner, cognition["conversation"], cognition["generation"]),
+                    ).fetchall()
+                evidence = [dict(row) for row in rows]
+                answer = supplement(proposal, exchange[-1]["question"], evidence)
+                exchange[-1].update(evidence=evidence, response=answer)
+                next_mode = "review"
+            else:
                 source = dict(proposal)
+                if exchange:
+                    source["evidence_exchange"] = exchange
                 if name == "memory_restore":
                     source["restore_content"] = snapshot_content(root, args)
                 reviewed = review.review(source, docs)
@@ -161,23 +186,27 @@ def run(queue, owner, job_id, attempt, permit, root, tool_call):
                     decision, reason = reviewed["decision"], reviewed["reason"]
                 else:
                     decision = reviewed
-            def effect():
-                check(require_permit=False)
-                if not review.record_decision(owner, original, epoch, proposal, decision, reason=reason):
-                    raise PermissionError("review receipt changed")
-                if decision == "approved":
-                    data["reviewed_corpus"] = fingerprint(docs)
-                    if name == "memory_restore":
-                        data["reviewed_snapshot"] = review.digest(source["restore_content"])
-                return stage_result(queue, job_id, data, decision, COMMIT if decision == "approved" else None)
-            # Only review metadata crosses the model deadline. Formal changes always
-            # require their own fresh signed write permit at the next stage.
+                if decision == "needs_evidence" and cognition and supplement is not None and not exchange:
+                    exchange.append({"question": reason})
+                    next_mode = "supplement"
+                elif decision == "needs_evidence" and exchange:
+                    reason = "Supplement limit reached: " + reason
             with queue.tx():
                 check(require_permit=False)
-                review_receipt = effect()
+                if next_mode:
+                    data.update(evidence_phase=next_mode, evidence_exchange=exchange)
+                    result = stage_result(queue, job_id, data, next_mode, REVIEW)
+                else:
+                    if not review.record_decision(owner, original, epoch, proposal, decision, reason=reason):
+                        raise PermissionError("review receipt changed")
+                    if decision == "approved":
+                        data["reviewed_corpus"] = fingerprint(docs)
+                        if name == "memory_restore":
+                            data["reviewed_snapshot"] = review.digest(source["restore_content"])
+                    result = stage_result(queue, job_id, data, decision, COMMIT if decision == "approved" else None)
                 queue.db.execute(
                     "UPDATE jobs SET state=?,step=step+1,attempt=NULL,receipt=? WHERE id=?",
-                    ("queued" if decision == "approved" else "done", json.dumps(review_receipt), job_id),
+                    ("queued" if next_mode or decision == "approved" else "done", json.dumps(result), job_id),
                 )
         except Exception:
             review.record_decision(owner, original, epoch, proposal, "uncertain")
