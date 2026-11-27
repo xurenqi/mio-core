@@ -89,6 +89,7 @@ if __name__ == "__main__":
         return files
     if not checked:
         prompt_directory.mkdir(mode=0o755, exist_ok=True)
+        prompt_directory.chmod(0o755)
     # The release helper compiles Python files; UTF-8 prompt files are data.
     release.patches = including_prompts
     release.BACKUP = APP.parent / "cognition-routing-backup"
