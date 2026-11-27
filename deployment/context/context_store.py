@@ -10,6 +10,7 @@ def connect():
  CREATE TABLE IF NOT EXISTS turns(id INTEGER PRIMARY KEY,owner TEXT,conversation TEXT,generation INTEGER,request_key TEXT,user TEXT,assistant TEXT,created REAL,UNIQUE(owner,request_key));
  CREATE TABLE IF NOT EXISTS summaries(id INTEGER PRIMARY KEY,owner TEXT,conversation TEXT,generation INTEGER,revision INTEGER,parent INTEGER,text TEXT,covered_ids TEXT,source_sha TEXT,through_turn INTEGER,created REAL);
  CREATE TABLE IF NOT EXISTS clears(owner TEXT,request_key TEXT,conversation TEXT,generation INTEGER,created REAL,PRIMARY KEY(owner,request_key));
+ CREATE TABLE IF NOT EXISTS layer_change_candidates(owner TEXT NOT NULL,job_id TEXT NOT NULL,grant_epoch INTEGER NOT NULL,proposal_sha TEXT NOT NULL,proposal TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(owner,job_id));
  CREATE TABLE IF NOT EXISTS maintenance_checks(owner TEXT NOT NULL,turn_id INTEGER NOT NULL,completed_turns INTEGER NOT NULL,grant_epoch INTEGER NOT NULL,tier INTEGER,status TEXT NOT NULL,PRIMARY KEY(owner,turn_id));''')
  if 'input_ids' not in {r[1] for r in d.execute('PRAGMA table_info(summaries)')}:d.execute('ALTER TABLE summaries ADD COLUMN input_ids TEXT')
  return d

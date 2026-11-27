@@ -9,6 +9,7 @@ from contextlib import closing
 
 import auto_memory
 import auto_memory_extraction
+import memory_change_review
 from memory_layer_policy import episodic_tokens, l3_write_allowed
 from memory_layer_config import layer_settings
 
@@ -159,6 +160,13 @@ def run(queue, owner, job_id, attempt, permit, root, model_call, tool_call):
         record = candidate(owner, state)
         evidence = record["evidence"]
         path = "digest/auto-" + hashlib.sha256(normalized(evidence).encode()).hexdigest()[:32] + ".md"
+        proposal = {
+            "layer": "L3.2", "path": path, "operation": "create",
+            "expected_revision": "missing",
+            "source": evidence, "source_sha": source["source_sha"],
+            "content": "# 自动日常记忆\n\n" + evidence + "\n",
+        }
+        epoch = queue.job(owner, job_id)["epoch"]
         if stage == STAGES[1]:
             with queue.tx():
                 active()
@@ -171,10 +179,18 @@ def run(queue, owner, job_id, attempt, permit, root, model_call, tool_call):
             else:
                 with queue.tx():
                     active()
-                outcome = model_call(REVIEW_PREFIX, {"evidence": evidence, "documents": docs})["status"]
-                if outcome == "distinct":
+                status = memory_change_review.reserve(owner, job_id, epoch, proposal)
+                if status != "reserved":
+                    raise PermissionError("automatic memory review already dispatched")
+                try:
+                    outcome = memory_change_review.review(proposal, docs)
+                except Exception:
+                    memory_change_review.record_decision(owner, job_id, epoch, proposal, "uncertain")
+                    raise
+                if outcome == "approved":
                     state["corpus_sha"] = fingerprint(docs)
                     next_stage = STAGES[2]
+
         elif stage == STAGES[2]:
             result = tool_call(root, {"name": "memory_history", "args": {"path": path}}, permit["expires"])
             history = receipt(result, path)
@@ -188,12 +204,14 @@ def run(queue, owner, job_id, attempt, permit, root, model_call, tool_call):
             def effect():
                 active()
                 candidate(owner, state)
+                if not memory_change_review.approved(owner, job_id, epoch, proposal):
+                    raise PermissionError("GLM approval required before formal memory creation")
                 docs = corpus(root)
                 if docs is None or fingerprint(docs) != state["corpus_sha"]:
                     outcome = "pending"
                 else:
                     from context_model import count_text
-                    content = "# 自动日常记忆\n\n" + evidence + "\n"
+                    content = proposal["content"]
                     current_tokens = episodic_tokens(docs, count_text)
                     projected_tokens = current_tokens + count_text(content)
                     state["l3_2_tokens"] = current_tokens
@@ -220,6 +238,9 @@ def run(queue, owner, job_id, attempt, permit, root, model_call, tool_call):
 
     def finish():
         active()
+        if stage == STAGES[1] and outcome in ("approved", "rejected", "waiting_glm"):
+            if not memory_change_review.record_decision(owner, job_id, epoch, proposal, outcome):
+                raise PermissionError("GLM review receipt changed")
         transition(queue, job_id, state, next_stage=next_stage, outcome=None if next_stage else outcome)
         return {"automatic_memory": outcome or "reviewed"}
     queue.commit(owner, job_id, attempt, permit, finish, final=next_stage is None)
