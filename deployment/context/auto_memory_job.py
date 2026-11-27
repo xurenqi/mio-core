@@ -29,7 +29,15 @@ def submit(queue, owner, envelope):
         source_job = queue.job(owner, source_id)
         state = queue.data(source_id)
         source = state.get("auto_memory")
-        if (
+        cognition = state.get("cognition_candidate")
+        if cognition and source_job["state"] == "done" and source_job["epoch"] == envelope["grant"]["epoch"]:
+            from memory_change_job import load_candidate
+            proposed, status = load_candidate(owner, source_id, source_job["epoch"])
+            if status == "pending" and auto_memory.settings_revision(owner, source_job["epoch"]) == proposed["cognition"]["settings_revision"]:
+                source = None
+            else:
+                return {"state": "disabled"}
+        elif (
             source_job["state"] != "done" or source_job["epoch"] != envelope["grant"]["epoch"]
             or not state.get("chat") or not source
             or auto_memory.settings_revision(owner, source_job["epoch"]) != source["settings_revision"]
@@ -40,9 +48,13 @@ def submit(queue, owner, envelope):
     job_id = queue.submit(owner, envelope["request_key"], question, "write")
     with queue.tx():
         if not queue.one("SELECT job FROM task_data WHERE job=?", job_id):
-            queue.save_data(job_id, {
-                "kind": STAGES[0], "auto_memory": source, "source_job": source_id, "calls": [], "effects": [],
-            })
+            if cognition:
+                from memory_change_job import REVIEW
+                queue.save_data(job_id, {"kind": REVIEW, "candidate_job": source_id,
+                    "source_job": source_id, "calls": [], "effects": []})
+            else:
+                queue.save_data(job_id, {"kind": STAGES[0], "auto_memory": source,
+                    "source_job": source_id, "calls": [], "effects": []})
     return queue.report(owner, job_id)
 
 

@@ -43,7 +43,8 @@ def main():
     opts = parser.parse_args()
     files = patches()
     for path, source in files.items():
-        compile(source, str(path), "exec")
+        if path.suffix == ".py":
+            compile(source, str(path), "exec")
     if opts.check:
         print("GLM planning patches compile against installed sources")
         return

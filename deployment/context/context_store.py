@@ -10,6 +10,7 @@ def connect():
  CREATE TABLE IF NOT EXISTS turns(id INTEGER PRIMARY KEY,owner TEXT,conversation TEXT,generation INTEGER,request_key TEXT,user TEXT,assistant TEXT,created REAL,UNIQUE(owner,request_key));
  CREATE TABLE IF NOT EXISTS summaries(id INTEGER PRIMARY KEY,owner TEXT,conversation TEXT,generation INTEGER,revision INTEGER,parent INTEGER,text TEXT,covered_ids TEXT,source_sha TEXT,through_turn INTEGER,created REAL);
  CREATE TABLE IF NOT EXISTS clears(owner TEXT,request_key TEXT,conversation TEXT,generation INTEGER,created REAL,PRIMARY KEY(owner,request_key));
+ CREATE TABLE IF NOT EXISTS layer_review_history(owner TEXT NOT NULL,job_id TEXT NOT NULL,grant_epoch INTEGER NOT NULL,proposal_sha TEXT NOT NULL,decision TEXT NOT NULL,reason TEXT);
  CREATE TABLE IF NOT EXISTS layer_change_candidates(owner TEXT NOT NULL,job_id TEXT NOT NULL,grant_epoch INTEGER NOT NULL,proposal_sha TEXT NOT NULL,proposal TEXT NOT NULL,status TEXT NOT NULL,PRIMARY KEY(owner,job_id));
  CREATE TABLE IF NOT EXISTS maintenance_checks(owner TEXT NOT NULL,turn_id INTEGER NOT NULL,completed_turns INTEGER NOT NULL,grant_epoch INTEGER NOT NULL,tier INTEGER,status TEXT NOT NULL,PRIMARY KEY(owner,turn_id));''')
  if 'input_ids' not in {r[1] for r in d.execute('PRAGMA table_info(summaries)')}:d.execute('ALTER TABLE summaries ADD COLUMN input_ids TEXT')
@@ -81,3 +82,26 @@ def archive_turns(owner, conversation, *, before, count_text, max_tokens=8000):
             remaining -= cost
     return {"turns": records, "next_before": next_before,
             "tokens": max_tokens - remaining, "oversized": False}
+
+
+def recent_turns(owner, conversation, limit=5):
+    """Read whole completed turns from the current generation, regardless of old summaries."""
+    if type(limit) is not int or not 1 <= limit <= 5:
+        raise ValueError("invalid recent turn limit")
+    from contextlib import closing
+    with closing(connect()) as db, db:
+        db.execute("BEGIN")
+        state = db.execute(
+            "SELECT * FROM sessions WHERE owner=? AND conversation=?", (owner, conversation)
+        ).fetchone()
+        if state is None:
+            return {"generation": 0, "revision": 0}, []
+        rows = list(db.execute(
+            """SELECT id,user,assistant FROM turns
+            WHERE owner=? AND conversation=? AND generation=? AND assistant IS NOT NULL
+            ORDER BY id DESC LIMIT ?""", (owner, conversation, state["generation"], limit),
+        ))
+        return dict(state), [
+            {"id": row["id"], "user": row["user"], "assistant": row["assistant"]}
+            for row in reversed(rows)
+        ]

@@ -65,14 +65,16 @@ def submit_resume(queue, owner, envelope):
     if envelope["scope"] != "write" or not re.fullmatch("[a-f0-9]{32}", original):
         raise PermissionError("invalid resume request")
     old = queue.job(owner, original)
-    if old["epoch"] != epoch or old["state"] != "done" or queue.data(original).get("answer") != "waiting_glm":
+    old_data = queue.data(original)
+    candidate_job = old_data.get("candidate_job", original)
+    if old["epoch"] != epoch or old["state"] != "done" or old_data.get("answer") != "waiting_glm":
         raise PermissionError("only known waiting reviews can resume")
     existing = queue.one("SELECT id FROM jobs WHERE owner=? AND request=?", owner, envelope["request_key"])
     if existing and queue.one("SELECT job FROM task_data WHERE job=?", existing["id"]):
-        if queue.data(existing["id"]).get("candidate_job") != original:
+        if queue.data(existing["id"]).get("candidate_job") != candidate_job:
             raise PermissionError("resume request conflict")
         return queue.report(owner, existing["id"])
-    _, status = load_candidate(owner, original, epoch)
+    _, status = load_candidate(owner, candidate_job, epoch)
     if status != "waiting_glm":
         raise PermissionError("candidate is no longer waiting")
     if queue.one("SELECT COUNT(*) n FROM jobs")["n"] >= 512 and not queue.one(
@@ -82,7 +84,7 @@ def submit_resume(queue, owner, envelope):
     job_id = queue.submit(owner, envelope["request_key"], envelope["question"], "write")
     with queue.tx():
         if not queue.one("SELECT job FROM task_data WHERE job=?", job_id):
-            queue.save_data(job_id, {"kind": REVIEW, "candidate_job": original, "calls": [], "effects": []})
+            queue.save_data(job_id, {"kind": REVIEW, "candidate_job": candidate_job, "calls": [], "effects": []})
     return queue.report(owner, job_id)
 
 
@@ -113,6 +115,26 @@ def run(queue, owner, job_id, attempt, permit, root, tool_call):
                     or metadata["source_sha"] != proposal["automatic_source_sha"]
                     or candidate(owner, source_job)["evidence"] != proposal["source"]):
                 raise PermissionError("automatic source changed")
+        if "cognition" in proposal:
+            from auto_memory import settings_revision
+            meta = proposal["cognition"]
+            if settings_revision(owner, epoch) != meta["settings_revision"]:
+                raise PermissionError("cognition authorization changed")
+            with closing(context_store.connect()) as db:
+                session = db.execute(
+                    "SELECT generation FROM sessions WHERE owner=? AND conversation=?",
+                    (owner, meta["conversation"]),
+                ).fetchone()
+                if not session or session["generation"] != meta["generation"]:
+                    raise PermissionError("cognition source generation changed")
+                for proof in json.loads(proposal["source"]):
+                    column, value = ("id", proof["turn_id"]) if "turn_id" in proof else ("request_key", proof["request_key"])
+                    row = db.execute(
+                        f"SELECT user FROM turns WHERE owner=? AND conversation=? AND generation=? AND {column}=? AND assistant IS NOT NULL",
+                        (owner, meta["conversation"], meta["generation"], value),
+                    ).fetchone()
+                    if not row or row["user"] != proof["quote"]:
+                        raise PermissionError("cognition evidence changed")
         active = queue.job(owner, job_id)
         if active["state"] != "running" or active["attempt"] != attempt or time.time() >= permit["expires"]:
             raise PermissionError("formal change authorization expired")
@@ -129,14 +151,19 @@ def run(queue, owner, job_id, attempt, permit, root, tool_call):
             if not review.begin(owner, original, epoch, proposal, allow_waiting=True):
                 raise PermissionError("candidate already reviewed")
         try:
+            reason = None
             if decision is None:
                 source = dict(proposal)
                 if name == "memory_restore":
                     source["restore_content"] = snapshot_content(root, args)
-                decision = review.review(source, docs)
+                reviewed = review.review(source, docs)
+                if isinstance(reviewed, dict):
+                    decision, reason = reviewed["decision"], reviewed["reason"]
+                else:
+                    decision = reviewed
             def effect():
                 check()
-                if not review.record_decision(owner, original, epoch, proposal, decision):
+                if not review.record_decision(owner, original, epoch, proposal, decision, reason=reason):
                     raise PermissionError("review receipt changed")
                 if decision == "approved":
                     data["reviewed_corpus"] = fingerprint(docs)

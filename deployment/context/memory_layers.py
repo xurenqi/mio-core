@@ -17,10 +17,8 @@ RESPONSE_BYTES = 10000
 
 
 def operator_instructions(directory=APP):
-    return Instructions(
-        (directory / "core_instructions.txt").read_text(encoding="utf-8"),
-        (directory / "identity.txt").read_text(encoding="utf-8"),
-    )
+    from cognition_prompts import prompt
+    return Instructions(prompt("ds_l0"), prompt("ds_l1"))
 
 
 def measure_episodic(root):
@@ -85,28 +83,8 @@ def read_layer(owner, root, args):
     if layer == "L3.1":
         if args["before"] is not None:
             raise ValueError("invalid recent context cursor")
-        with closing(context_store.connect()) as db, db:
-            db.execute("BEGIN")
-            session = db.execute(
-                "SELECT generation FROM sessions WHERE owner=? AND conversation=?",
-                (owner, conversation),
-            ).fetchone()
-            if not session:
-                return {"generation": None, "summary": None, "turns": []}
-            generation = session["generation"]
-            summary = db.execute(
-                """SELECT text FROM summaries WHERE owner=? AND conversation=? AND generation=?
-                ORDER BY id DESC LIMIT 1""",
-                (owner, conversation, generation),
-            ).fetchone()
-            rows = list(db.execute(
-                """SELECT id,user,assistant FROM turns
-                WHERE owner=? AND conversation=? AND generation=? AND assistant IS NOT NULL
-                ORDER BY id DESC LIMIT ?""",
-                (owner, conversation, generation, layer_settings().recent_turns),
-            ))
-            return {"generation": generation, "summary": summary["text"] if summary else None,
-                    "turns": [dict(row) for row in reversed(rows)]}
+        state, rows = context_store.recent_turns(owner, conversation)
+        return {"generation": state["generation"], "summary": None, "turns": rows}
     return context_store.archive_turns(owner, conversation, before=args["before"], count_text=count_text)
 
 

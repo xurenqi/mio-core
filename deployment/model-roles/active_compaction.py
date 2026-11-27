@@ -11,10 +11,7 @@ from agentscope.state import AgentState
 from agentscope.tool import FunctionTool, Toolkit
 
 import context_store
-from context_adapter import compact
-from context_model import SummaryModel, count_text, provider
-from memory_layer_config import layer_settings
-from memory_layer_policy import protected_turn_start
+from context_model import count_text
 
 NAME = "mcp__yuexi__compact_memory"
 
@@ -22,13 +19,14 @@ NAME = "mcp__yuexi__compact_memory"
 def requested(state):
     message = (state.get("chat") or {}).get("message", "")
     return bool(
-        re.search(r"^(?:请|帮我|现在|主动)?(?:立即)?(?:压缩|整理)|请.{0,12}(?:压缩|整理)|^(?:please )?(?:compact|consolidate)\b", message.strip(), re.I)
+        not re.search(r"L3\.1|旧上下文|历史上下文|旧对话", message, re.I)
+        and re.search(r"^(?:请|帮我|现在|主动)?(?:立即)?(?:压缩|整理)|请.{0,12}(?:压缩|整理)|^(?:please )?(?:compact|consolidate)\b", message.strip(), re.I)
         and not re.search(r"不要|别|无需|不必|引用|示例|do not|don't|never|example", message, re.I)
     )
 
 
-async def registration(layer: Literal["L3.1", "L3.2"]):
-    """When explicitly asked, compress older chat context or plan episodic consolidation."""
+async def registration(layer: Literal["L3.2"]):
+    """When explicitly asked, plan consolidation only for Layer L3.2 short-term memory."""
     return layer
 
 
@@ -38,7 +36,6 @@ async def tool_schema():
 
 
 def run(queue, owner, job_id, attempt, permit, root, core_token):
-    import agent
     from auto_memory_job import corpus
     from memory_maintenance_plan import plan
 
@@ -58,44 +55,24 @@ def run(queue, owner, job_id, attempt, permit, root, core_token):
     async def permitted():
         return check() and time.time() < permit["expires"]
 
-    async def l31():
-        conversation = state["chat"]["conversation"]
-        current, previous, rows = context_store.load(owner, conversation)
-        old_summary = previous["text"] if previous else ""
-        keep = layer_settings().recent_turns
-        split = protected_turn_start(rows, keep)
-        if not split:
-            return {"status": "protected_only"}
-        older_tokens = count_text(old_summary) + sum(count_text(row["content"]) + 6 for row in rows[:split])
-        budget = min(state["context"]["budget"], max(16, older_tokens - 1))
-
-        def deepseek(payload):
-            response = agent.core_call(
-                "tools/call", {"name": "yuexi_analyze", "arguments": {
-                    "prompt": "[YUEXI_CONTEXT_SUMMARY_V1]\n" + json.dumps(payload, ensure_ascii=False),
-                }}, core_token,
-            )
-            return json.loads("\n".join(
-                part["text"] for part in response["content"] if part.get("type") == "text"
-            ))
-
-        result = await compact(rows, old_summary, model=SummaryModel(lambda payload: provider(deepseek, payload)),
-                               permit=permitted, budget=budget, reserve=max(1, budget // 4),
-                               timeout=8, recent_turns=keep)
-        return {"status": result.status, "model_calls": result.model_calls,
-                "commit": (conversation, current, previous, result, rows) if result.status == "compacted" else None}
-
     async def execute():
         if not await permitted():
             return {"status": "expired"}
         if layer == "L3.1":
-            return await l31()
+            return {"status": "raw_window_no_compression"}
         docs = corpus(root)
         if docs is None:
             return {"status": "pending_review"}
         if not await permitted():
             return {"status": "expired"}
-        proposal = await asyncio.to_thread(plan, docs)
+        conversation = state["chat"]["conversation"]
+        _, recent = context_store.recent_turns(owner, conversation)
+        archived = []
+        if len(recent) == 5:
+            archived = context_store.archive_turns(
+                owner, conversation, before=recent[0]["id"], count_text=count_text, max_tokens=3200,
+            )["turns"]
+        proposal = await asyncio.to_thread(plan, docs, archive=archived)
         return {"status": proposal["state"], "proposal": proposal if proposal["state"] == "proposed" else None}
 
     details = {}
@@ -118,11 +95,6 @@ def run(queue, owner, job_id, attempt, permit, root, core_token):
 
     def save():
         status = details.get("status", "failed")
-        if details.get("commit"):
-            try:
-                context_store.commit(owner, *details["commit"])
-            except (PermissionError, ValueError):
-                status = "stale"
         if details.get("proposal"):
             state["compaction_proposal"] = details["proposal"]
         state["messages"].append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps({

@@ -20,6 +20,11 @@ def connect():
             source_sha TEXT NOT NULL, settings_revision INTEGER NOT NULL,
             PRIMARY KEY (owner, turn_id)
         );
+        CREATE TABLE IF NOT EXISTS archived_memory_sources (
+            owner TEXT NOT NULL, conversation TEXT NOT NULL, generation INTEGER NOT NULL,
+            source_sha TEXT NOT NULL, turn_ids TEXT NOT NULL,
+            PRIMARY KEY (owner, conversation, generation, source_sha)
+        );
         CREATE TABLE IF NOT EXISTS auto_memory_candidates (
             owner TEXT NOT NULL, turn_id INTEGER NOT NULL,
             source_sha TEXT NOT NULL, settings_revision INTEGER NOT NULL,
@@ -75,6 +80,8 @@ def authorization(owner, grant_epoch, enabled=None, expected_revision=None):
 
 
 def verified_sources(db, owner, conversation, generation, source_sha, watermark):
+    if source_sha.startswith("archive:"):
+        return verified_archived_sources(db, owner, conversation, generation, source_sha, watermark)
     summary = db.execute("""
         SELECT a.* FROM summaries a JOIN sessions s
           ON s.owner=a.owner AND s.conversation=a.conversation AND s.generation=a.generation
@@ -192,3 +199,69 @@ def save_candidate(owner, conversation, generation, source_sha, grant_epoch, rev
         """, (owner, candidate["source_id"], source_sha, revision,
               candidate["evidence"], candidate["status"]))
         return bool(result.rowcount)
+
+
+def archive_digest(rows):
+    payload = json.dumps([dict(row) for row in rows], ensure_ascii=False, sort_keys=True)
+    return "archive:" + hashlib.sha256(payload.encode()).hexdigest()
+
+
+def stage_archived_sources(owner, conversation, epoch):
+    """Bind unclaimed user evidence that has aged out of the last five complete turns."""
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        current = setting(db, owner)
+        if not current or not current["enabled"] or current["grant_epoch"] != epoch:
+            return None
+        session = db.execute(
+            "SELECT generation FROM sessions WHERE owner=? AND conversation=?",
+            (owner, conversation),
+        ).fetchone()
+        if not session:
+            return None
+        generation = session["generation"]
+        boundary = db.execute(
+            """SELECT id FROM turns WHERE owner=? AND conversation=? AND generation=?
+            AND assistant IS NOT NULL ORDER BY id DESC LIMIT 1 OFFSET 4""",
+            (owner, conversation, generation),
+        ).fetchone()
+        if not boundary:
+            return None
+        rows = db.execute(
+            """SELECT t.id,t.user,t.assistant FROM turns t
+            WHERE t.owner=? AND t.conversation=? AND t.generation=? AND t.assistant IS NOT NULL
+              AND t.id>? AND t.id<? AND NOT EXISTS(
+                  SELECT 1 FROM auto_memory_claims c WHERE c.owner=t.owner AND c.turn_id=t.id
+              )
+            ORDER BY t.id LIMIT 12""",
+            (owner, conversation, generation, current["watermark"], boundary["id"]),
+        ).fetchall()
+        if not rows:
+            return None
+        sha = archive_digest(rows)
+        db.execute("INSERT OR IGNORE INTO archived_memory_sources VALUES (?,?,?,?,?)",
+                   (owner, conversation, generation, sha, json.dumps([row["id"] for row in rows])))
+        return {"conversation": conversation, "generation": generation, "source_sha": sha,
+                "settings_revision": current["revision"]}
+
+
+def verified_archived_sources(db, owner, conversation, generation, source_sha, watermark):
+    entry = db.execute(
+        """SELECT a.turn_ids FROM archived_memory_sources a JOIN sessions s
+           ON s.owner=a.owner AND s.conversation=a.conversation AND s.generation=a.generation
+        WHERE a.owner=? AND a.conversation=? AND a.generation=? AND a.source_sha=?""",
+        (owner, conversation, generation, source_sha),
+    ).fetchone()
+    if not entry:
+        return []
+    ids = json.loads(entry["turn_ids"])
+    if not 1 <= len(ids) <= 12 or any(type(value) is not int for value in ids):
+        return []
+    rows = db.execute(
+        "SELECT id,user,assistant FROM turns WHERE owner=? AND conversation=? AND generation=? "
+        "AND assistant IS NOT NULL AND id IN (" + ",".join("?" for _ in ids) + ") ORDER BY id",
+        (owner, conversation, generation, *ids),
+    ).fetchall()
+    if [row["id"] for row in rows] != ids or archive_digest(rows) != source_sha:
+        return []
+    return [{"id": row["id"], "text": row["user"]} for row in rows if row["id"] > watermark]

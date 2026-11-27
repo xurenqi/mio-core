@@ -41,7 +41,16 @@ def extract(queue, owner, job_id, attempt, permit, run_model):
     with queue.tx():
         if not live_job():
             return "cancelled"
-    candidate = auto_memory_candidate.validate(run_model(request), request)
+    if source["source_sha"].startswith("archive:"):
+        from cognition_prompts import prompt
+        from model_roles import structured
+        result = structured("compression", [
+            {"role": "system", "content": prompt("qwen_l32") + "\n\n" + request["instructions"]},
+            {"role": "user", "content": json.dumps(request["sources"], ensure_ascii=False)},
+        ], max_tokens=1024)
+    else:
+        result = run_model(request)
+    candidate = auto_memory_candidate.validate(result, request)
     if candidate is None:
         return "no_candidate"
 
