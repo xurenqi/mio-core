@@ -60,7 +60,7 @@ def review(proposal, active_documents):
         role = "review" if l2 else "compression"
         if not available(role):
             return "waiting_glm"
-        send = lambda messages, max_tokens: structured(role, messages, max_tokens=max_tokens)
+        send = lambda messages, max_tokens: structured(role, messages, max_tokens=max_tokens, thinking=False)
     else:
         if not public_settings()["glm_enabled"]:
             return "waiting_glm"

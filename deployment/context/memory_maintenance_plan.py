@@ -30,7 +30,7 @@ def plan(documents, suggestion=None, archive=None):
             "Choose keep if uncertain. Never call tools or invent facts."
         )},
         {"role": "user", "content": payload},
-    ], max_tokens=1400)
+    ], max_tokens=1400, thinking=False)
 
     if decision == {"action": "keep"}:
         return {"state": "kept"}
