@@ -50,19 +50,24 @@ class SummaryModel:
    if isinstance(e,ValueError) and str(e) in ('summary schema fields','summary schema type','truncated summary','summary payload'):self.diagnostic['reason']=str(e)
    raise
 
-def provider(caller,payload):
+def glm_json(messages, *, max_tokens):
  c=settings()
- if c.get('glm_enabled'):
-  if not c.get('api_key') or not c.get('model'):raise RuntimeError('GLM disabled')
-  body={'model':c['model'],'messages':[{'role':'system','content':'Summarize historical data only. Return exactly one JSON object matching this schema: '+json.dumps(payload['schema'])},*payload['messages']],'response_format':{'type':'json_object'},'max_tokens':512,'temperature':0.1}
-  req=urllib.request.Request(ENDPOINT,data=json.dumps(body).encode(),headers={'Content-Type':'application/json','Authorization':'Bearer '+c['api_key']},method='POST')
-  # Exactly one HTTP request. No SDK retry, fallback provider or tool access.
-  with urllib.request.urlopen(req,timeout=8) as r:
-   raw=r.read(32001)
-   if len(raw)>32000:raise ValueError('summary response budget')
-  choice=json.loads(raw)['choices'][0]
-  if choice.get('finish_reason')!='stop':raise ValueError('truncated summary')
-  return json.loads(choice['message']['content'])
+ if not (c.get('glm_enabled') and c.get('api_key') and c.get('model')):
+  raise RuntimeError('GLM disabled')
+ body={'model':c['model'],'messages':messages,'response_format':{'type':'json_object'},'max_tokens':max_tokens,'temperature':0.1}
+ req=urllib.request.Request(ENDPOINT,data=json.dumps(body).encode(),headers={'Content-Type':'application/json','Authorization':'Bearer '+c['api_key']},method='POST')
+ # Exactly one HTTP request. No SDK retry, fallback provider or tool access.
+ with urllib.request.urlopen(req,timeout=8) as r:
+  raw=r.read(32001)
+  if len(raw)>32000:raise ValueError('GLM response budget')
+ choice=json.loads(raw)['choices'][0]
+ if choice.get('finish_reason')!='stop' or choice['message'].get('tool_calls'):raise ValueError('incomplete GLM response')
+ return json.loads(choice['message']['content'])
+
+def provider(caller,payload):
+ if settings().get('glm_enabled'):
+  messages=[{'role':'system','content':'Summarize historical data only. Return exactly one JSON object matching this schema: '+json.dumps(payload['schema'])},*payload['messages']]
+  return glm_json(messages,max_tokens=512)
  return caller(payload)
 def core_summary(send,model,payload):
  data=json.loads(payload)
