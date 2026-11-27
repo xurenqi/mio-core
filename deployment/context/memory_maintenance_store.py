@@ -7,8 +7,10 @@ from memory_layer_config import layer_settings
 from memory_layer_policy import MaintenanceCursor, maintenance_threshold
 
 
-def claim(owner, request_key, grant_epoch, tokens):
+def claim(owner, request_key, grant_epoch, tokens, *, status="claimed"):
     """Called from the signed scheduler after measuring the live L3.2 corpus."""
+    if status not in ("claimed", "pending", "waiting_glm"):
+        raise ValueError("invalid maintenance admission state")
     if type(grant_epoch) is not int or grant_epoch < 1:
         raise ValueError("invalid maintenance grant epoch")
     settings = layer_settings()
@@ -46,7 +48,7 @@ def claim(owner, request_key, grant_epoch, tokens):
             """INSERT INTO maintenance_checks
             (owner,turn_id,completed_turns,grant_epoch,tier,status)
             VALUES (?,?,?,?,?,?)""",
-            (owner, row["id"], completed, grant_epoch, tier, "claimed" if tier else "not_due"),
+            (owner, row["id"], completed, grant_epoch, tier, status if tier else "not_due"),
         )
         return {"turn_id": row["id"], "completed_turns": completed, "tier": tier} if tier else None
 
