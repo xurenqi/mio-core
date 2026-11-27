@@ -146,12 +146,8 @@ def run(queue, owner, job_id, attempt, permit, root, tool_call):
     if data["kind"] == REVIEW:
         with queue.tx():
             check()
-            if not review.public_settings()["glm_enabled"]:
-                docs = None
-                decision = "waiting_glm"
-            else:
-                docs = corpus(root)
-                decision = "rejected" if docs is None else None
+            docs = corpus(root)
+            decision = "rejected" if docs is None else None
             if not review.begin(owner, original, epoch, proposal, allow_waiting=True):
                 raise PermissionError("candidate already reviewed")
         try:
