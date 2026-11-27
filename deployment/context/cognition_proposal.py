@@ -41,6 +41,18 @@ def focused_catalog(state, owner, epoch):
     return [] if state.get("cognition_candidate") else [asyncio.run(schema())]
 
 
+def bind_evidence(quotes, sources):
+    if len(set(quotes)) != len(quotes):
+        raise PermissionError("duplicate cognition evidence")
+    proof = []
+    for quote in quotes:
+        matched = [source for source in sources if quote in source["quote"]]
+        if len(matched) != 1:
+            raise PermissionError("cognition evidence must identify a unique original turn")
+        proof.append({**matched[0], "excerpt": quote})
+    return proof
+
+
 def run(queue, owner, job_id, attempt, permit, root):
     from auto_memory import settings_revision
     job = queue.job(owner, job_id)
@@ -67,12 +79,11 @@ def run(queue, owner, job_id, attempt, permit, root):
             raise PermissionError("cognition opt-in required")
         conversation = state["chat"]["conversation"]
         session, turns = recent_turns(owner, conversation)
-        allowed = {item["user"]: {"turn_id": item["id"], "quote": item["user"]} for item in turns}
+        sources = [{"turn_id": item["id"], "quote": item["user"]} for item in turns]
         current = state["chat"].get("message")
         if current:
-            allowed[current] = {"request_key": state["chat"]["request_key"], "quote": current}
-        if len(set(evidence)) != len(evidence) or any(item not in allowed for item in evidence):
-            raise PermissionError("proposal must quote existing user evidence exactly")
+            sources.append({"request_key": state["chat"]["request_key"], "quote": current})
+        proof = bind_evidence(evidence, sources)
         live = active_cognition(root)
         live_path = root / "workspace" / L2
         if operation == "retire" and not live_path.exists():
@@ -84,7 +95,7 @@ def run(queue, owner, job_id, attempt, permit, root):
         payload = {"path": L2, "expected_revision": expected}
         if name != "memory_trash":
             payload["content"] = content
-        source = json.dumps([allowed[item] for item in evidence], ensure_ascii=False)
+        source = json.dumps(proof, ensure_ascii=False)
         candidate = {
             "tool": name, "args": payload, "source": source, "source_sha": digest(source),
             "reason": reason, "cognition": {"conversation": conversation,
