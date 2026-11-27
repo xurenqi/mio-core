@@ -1,0 +1,11 @@
+{
+  "services": [
+    {
+      "name": "fixture",
+      "transport": "stdio",
+      "command": "/absolute/path/to/python",
+      "args": ["/absolute/operator-controlled/path/to/fixture.py"],
+      "allowed_tools": ["unit_label"]
+    }
+  ]
+}
