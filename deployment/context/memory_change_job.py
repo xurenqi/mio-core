@@ -104,7 +104,7 @@ def run(queue, owner, job_id, attempt, permit, root, tool_call):
     args, name = proposal["args"], proposal["tool"]
     file = args["path"].removeprefix("digest/")
 
-    def check():
+    def check(require_permit=True):
         queue.auth(owner, "write", epoch)
         if "automatic_source_sha" in proposal:
             from auto_memory import settings_revision
@@ -115,6 +115,10 @@ def run(queue, owner, job_id, attempt, permit, root, tool_call):
                     or metadata["source_sha"] != proposal["automatic_source_sha"]
                     or candidate(owner, source_job)["evidence"] != proposal["source"]):
                 raise PermissionError("automatic source changed")
+        if "maintenance" in proposal:
+            from auto_memory import settings_revision
+            if settings_revision(owner, epoch) != proposal["maintenance"]["settings_revision"]:
+                raise PermissionError("maintenance authorization changed")
         if "cognition" in proposal:
             from auto_memory import settings_revision
             meta = proposal["cognition"]
@@ -136,7 +140,7 @@ def run(queue, owner, job_id, attempt, permit, root, tool_call):
                     if not row or row["user"] != proof["quote"]:
                         raise PermissionError("cognition evidence changed")
         active = queue.job(owner, job_id)
-        if active["state"] != "running" or active["attempt"] != attempt or time.time() >= permit["expires"]:
+        if active["state"] != "running" or active["attempt"] != attempt or (require_permit and time.time() >= permit["expires"]):
             raise PermissionError("formal change authorization expired")
 
     if data["kind"] == REVIEW:
@@ -162,7 +166,7 @@ def run(queue, owner, job_id, attempt, permit, root, tool_call):
                 else:
                     decision = reviewed
             def effect():
-                check()
+                check(require_permit=False)
                 if not review.record_decision(owner, original, epoch, proposal, decision, reason=reason):
                     raise PermissionError("review receipt changed")
                 if decision == "approved":
@@ -170,7 +174,15 @@ def run(queue, owner, job_id, attempt, permit, root, tool_call):
                     if name == "memory_restore":
                         data["reviewed_snapshot"] = review.digest(source["restore_content"])
                 return stage_result(queue, job_id, data, decision, COMMIT if decision == "approved" else None)
-            queue.commit(owner, job_id, attempt, permit, effect, final=decision != "approved")
+            # Only review metadata crosses the model deadline. Formal changes always
+            # require their own fresh signed write permit at the next stage.
+            with queue.tx():
+                check(require_permit=False)
+                review_receipt = effect()
+                queue.db.execute(
+                    "UPDATE jobs SET state=?,step=step+1,attempt=NULL,receipt=? WHERE id=?",
+                    ("queued" if decision == "approved" else "done", json.dumps(review_receipt), job_id),
+                )
         except Exception:
             review.record_decision(owner, original, epoch, proposal, "uncertain")
             raise
@@ -190,6 +202,12 @@ def run(queue, owner, job_id, attempt, permit, root, tool_call):
                 return stage_result(queue, job_id, data, "stale")
         if args["path"] == L2_PATH and len(content) > L2_CHARACTER_LIMIT:
             return stage_result(queue, job_id, data, "capacity")
+        if "maintenance" in proposal:
+            from context_model import count_text
+            if (name != "memory_update" or not EPISODIC_FILENAME.fullmatch(file)
+                    or docs.get(file) != proposal["source"]
+                    or count_text(content) >= count_text(proposal["source"])):
+                return stage_result(queue, job_id, data, "stale")
         if EPISODIC_FILENAME.fullmatch(file):
             from context_model import count_text
             used = episodic_tokens(docs, count_text)
@@ -233,3 +251,24 @@ def snapshot_content(root, args):
     ):
         raise ValueError("restore snapshot failed provenance verification")
     return text
+
+
+def stage_organizer(owner, job_id, epoch, revision, result, documents):
+    """Convert one Qwen consolidation into an approved, exact memory proposal."""
+    name = result["path"].removeprefix("digest/")
+    if not EPISODIC_FILENAME.fullmatch(name) or name not in documents:
+        raise ValueError("organizer target outside L3.2")
+    previous = documents[name]
+    payload = {
+        "tool": "memory_update",
+        "args": {"path": result["path"], "content": result["content"],
+                 "expected_revision": hashlib.sha256(previous.encode()).hexdigest()},
+        "source": previous, "source_sha": review.digest(previous),
+        "maintenance": {"settings_revision": revision},
+    }
+    review.stage(owner, job_id, epoch, payload)
+    if not review.begin(owner, job_id, epoch, payload) or not review.record_decision(
+        owner, job_id, epoch, payload, "approved", reason="L3.2 organizer consolidation",
+    ):
+        raise PermissionError("organizer receipt changed")
+    return fingerprint(documents)

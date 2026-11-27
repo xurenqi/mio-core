@@ -37,6 +37,7 @@ async def tool_schema():
 
 def run(queue, owner, job_id, attempt, permit, root, core_token):
     from auto_memory_job import corpus
+    from auto_memory import settings_revision
     from memory_maintenance_plan import plan
 
     state = queue.data(job_id)
@@ -74,7 +75,9 @@ def run(queue, owner, job_id, attempt, permit, root, core_token):
                 generation=snapshot["generation"],
             )["turns"]
         proposal = await asyncio.to_thread(plan, docs, archive=archived)
-        return {"status": proposal["state"], "proposal": proposal if proposal["state"] == "proposed" else None}
+        return {"status": proposal["state"],
+                "proposal": proposal if proposal["state"] == "proposed" else None,
+                "documents": docs if proposal["state"] == "proposed" else None}
 
     details = {}
 
@@ -96,8 +99,17 @@ def run(queue, owner, job_id, attempt, permit, root, core_token):
 
     def save():
         status = details.get("status", "failed")
-        if details.get("proposal"):
-            state["compaction_proposal"] = details["proposal"]
+        result = details.get("proposal")
+        revision = settings_revision(owner, job["epoch"])
+        if result and revision is not None:
+            from memory_change_job import stage_organizer
+            state["maintenance_corpus_sha"] = stage_organizer(
+                owner, job_id, job["epoch"], revision, result, details["documents"],
+            )
+            state["maintenance_candidate"] = True
+            status = "pending_guarded_commit"
+        elif result:
+            status = "authorization_required"
         state["messages"].append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps({
             "status": status, "layer": layer,
         })})
@@ -108,9 +120,9 @@ def run(queue, owner, job_id, attempt, permit, root, core_token):
         queue.save_data(job_id, state)
         return {"tool": NAME, "status": status}
 
-    # Timeout or stale authorization must not commit a summary or proposal.
+    # A result may be staged after the provider deadline while the same job and
+    # grant remain active. This path cannot mutate formal memory.
     if time.time() >= permit["expires"]:
-        details = {"status": "expired", "model_calls": details.get("model_calls", 0)}
         with queue.tx():
             if check():
                 receipt = save()

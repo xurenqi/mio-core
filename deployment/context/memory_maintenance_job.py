@@ -6,7 +6,7 @@ from contextlib import closing
 import auto_memory
 import context_store
 from auto_memory_job import corpus, fingerprint
-from context_model import public_settings
+from model_roles import available
 from memory_maintenance_plan import plan
 
 QUESTION = "[YUEXI_L3_MAINTENANCE_V1]"
@@ -19,7 +19,7 @@ def submit(queue, owner, envelope):
     epoch = envelope["grant"]["epoch"]
     if auto_memory.settings_revision(owner, epoch) is None:
         raise PermissionError("automatic memory disabled")
-    configured = public_settings()["glm_enabled"]
+    configured = available("compression")
     with closing(context_store.connect()) as db:
         check = db.execute(
             """SELECT turn_id FROM maintenance_checks
@@ -55,13 +55,13 @@ def run(queue, owner, job_id, attempt, permit, root):
     epoch = job["epoch"]
     revision = data["maintenance_revision"]
 
-    def check_permission():
+    def check_permission(require_permit=True):
         current = queue.job(owner, job_id)
         queue.auth(owner, "read", epoch)
         if (
             revision is None or auto_memory.settings_revision(owner, epoch) != revision
             or current["state"] != "running" or current["attempt"] != attempt
-            or permit["scope"] != "read" or time.time() >= permit["expires"]
+            or permit["scope"] != job["scope"] or (require_permit and time.time() >= permit["expires"])
         ):
             raise PermissionError("maintenance authorization changed")
 
@@ -73,7 +73,7 @@ def run(queue, owner, job_id, attempt, permit, root):
 
     with queue.tx():
         check_permission()
-        configured = public_settings()["glm_enabled"]
+        configured = available("compression")
         documents = corpus(root) if configured else None
         if documents is not None:
             with closing(context_store.connect()) as db, db:
@@ -95,16 +95,21 @@ def run(queue, owner, job_id, attempt, permit, root):
             check_permission()
         decision = plan(documents)
 
-        def effect():
-            check_permission()
+        with queue.tx():
+            # Persist only a plan under the running job's current grant.
+            check_permission(require_permit=False)
             outcome = decision["state"]
+            next_stage = False
+            current = corpus(root)
+            if current is None or fingerprint(current) != fingerprint(documents):
+                outcome = "pending_review"
+            if outcome == "proposed" and job["scope"] == "write":
+                from memory_change_job import COMMIT, stage_organizer
+                data.update(kind=COMMIT, candidate_job=job_id, reviewed_corpus=stage_organizer(
+                    owner, job_id, epoch, revision, decision, documents))
+                outcome = "pending_guarded_commit"
+                next_stage = True
             with closing(context_store.connect()) as db, db:
-                current = corpus(root)
-                if current is None or fingerprint(current) != fingerprint(documents):
-                    outcome = "pending_review"
-                if outcome == "proposed":
-                    data["maintenance_proposal"] = decision
-                    data["maintenance_corpus_sha"] = fingerprint(documents)
                 result = db.execute(
                     """UPDATE maintenance_checks SET status=?
                     WHERE owner=? AND turn_id=? AND grant_epoch=? AND status='claimed'""",
@@ -112,8 +117,15 @@ def run(queue, owner, job_id, attempt, permit, root):
                 )
                 if result.rowcount != 1:
                     raise PermissionError("maintenance check changed")
-            return finish(outcome)
-        queue.commit(owner, job_id, attempt, permit, effect, final=True)
+            if next_stage:
+                queue.save_data(job_id, data)
+            else:
+                finish(outcome)
+            queue.db.execute(
+                "UPDATE jobs SET state=?,step=step+1,attempt=NULL,receipt=? WHERE id=?",
+                ("queued" if next_stage else "done", '{"maintenance":"' + outcome + '"}', job_id),
+            )
+
     except Exception:
         # A dispatched GLM request must never be replayed after an unknown outcome.
         with closing(context_store.connect()) as db, db:

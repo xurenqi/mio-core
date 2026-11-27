@@ -40,11 +40,13 @@ def after_chat(q, owner, job, request_key, root):
             return
         tokens = measure_episodic(root)
         if tokens is not None:
-            configured = public_settings()["glm_enabled"]
-            memory_maintenance_store.claim(
+            from model_roles import available
+            configured = available("compression")
+            check = memory_maintenance_store.claim(
                 owner, request_key, job["epoch"], tokens,
                 status="pending" if configured else "waiting_glm",
             )
+            return check if configured else None
 
 
 def read_layer(owner, root, args):

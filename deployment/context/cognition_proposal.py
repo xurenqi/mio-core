@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import re
 from typing import Literal
 
 from agentscope.tool import FunctionTool, Toolkit
@@ -27,6 +28,17 @@ def append_schema(state, root, owner, epoch, catalog):
     from auto_memory import settings_revision
     if state.get("chat") and not state.get("cognition_candidate") and settings_revision(owner, epoch) is not None:
         catalog.append(asyncio.run(schema()))
+
+
+def focused_catalog(state, owner, epoch):
+    """Reserve explicit cognition rounds for a proposal or a direct answer."""
+    from auto_memory import settings_revision
+    source = (state.get("chat") or {}).get("message", "")
+    if not re.search(r"L2|长期认知|自主思考", source, re.I):
+        return None
+    if settings_revision(owner, epoch) is None:
+        return None
+    return [] if state.get("cognition_candidate") else [asyncio.run(schema())]
 
 
 def run(queue, owner, job_id, attempt, permit, root):

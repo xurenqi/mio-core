@@ -30,12 +30,26 @@ def submit(queue, owner, envelope):
         state = queue.data(source_id)
         source = state.get("auto_memory")
         cognition = state.get("cognition_candidate")
-        if cognition and source_job["state"] == "done" and source_job["epoch"] == envelope["grant"]["epoch"]:
+        maintenance = state.get("maintenance_candidate")
+        due = state.get("maintenance_due")
+        if maintenance:
+            from memory_change_job import load_candidate
+            proposal, status = load_candidate(owner, source_id, source_job["epoch"])
+            if (source_job["state"] != "done" or source_job["epoch"] != envelope["grant"]["epoch"]
+                    or status != "approved"
+                    or auto_memory.settings_revision(owner, source_job["epoch"]) != proposal["maintenance"]["settings_revision"]):
+                return {"state": "disabled"}
+            corpus_sha = state["maintenance_corpus_sha"]
+        elif cognition and source_job["state"] == "done" and source_job["epoch"] == envelope["grant"]["epoch"]:
             from memory_change_job import load_candidate
             proposed, status = load_candidate(owner, source_id, source_job["epoch"])
             if status == "pending" and auto_memory.settings_revision(owner, source_job["epoch"]) == proposed["cognition"]["settings_revision"]:
                 source = None
             else:
+                return {"state": "disabled"}
+        elif due:
+            if (source_job["state"] != "done" or source_job["epoch"] != envelope["grant"]["epoch"]
+                    or auto_memory.settings_revision(owner, source_job["epoch"]) != due["settings_revision"]):
                 return {"state": "disabled"}
         elif (
             source_job["state"] != "done" or source_job["epoch"] != envelope["grant"]["epoch"]
@@ -48,10 +62,19 @@ def submit(queue, owner, envelope):
     job_id = queue.submit(owner, envelope["request_key"], question, "write")
     with queue.tx():
         if not queue.one("SELECT job FROM task_data WHERE job=?", job_id):
-            if cognition:
+            if maintenance:
+                from memory_change_job import COMMIT
+                queue.save_data(job_id, {"kind": COMMIT, "candidate_job": source_id,
+                    "source_job": source_id, "reviewed_corpus": corpus_sha, "calls": [], "effects": []})
+            elif cognition:
                 from memory_change_job import REVIEW
                 queue.save_data(job_id, {"kind": REVIEW, "candidate_job": source_id,
                     "source_job": source_id, "calls": [], "effects": []})
+            elif due:
+                from memory_maintenance_job import KIND
+                queue.save_data(job_id, {"kind": KIND, "maintenance_turn": due["turn_id"],
+                    "maintenance_revision": due["settings_revision"], "source_job": source_id,
+                    "calls": [], "effects": []})
             else:
                 queue.save_data(job_id, {"kind": STAGES[0], "auto_memory": source,
                     "source_job": source_id, "calls": [], "effects": []})
