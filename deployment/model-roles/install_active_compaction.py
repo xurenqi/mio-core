@@ -16,10 +16,13 @@ def patches():
     run_compaction(q,owner,jid,attempt,permit,owner_root(owner),core_token);return
 """)
     gateway = (APP / "signed_mcp.py").read_text()
-    marker = '    data["mcp_tools"] = catalog\n'
-    gateway = once(gateway, marker, """    from active_compaction import requested,tool_schema
+    marker = '    if not (APP / "mcp-services.json").is_file():\n'
+    gateway = once(gateway, marker, """    from active_compaction import NAME, requested, tool_schema
     if requested(state):
-        catalog.append(asyncio.run(tool_schema()))
+        catalog = [] if NAME in state["calls"] else [asyncio.run(tool_schema())]
+        data["mcp_tools"] = catalog
+        state["mcp_tools"] = catalog
+        return data
 """ + marker)
     mcp_worker = (APP / "mcp_worker.py").read_text()
     mcp_worker = once(mcp_worker, '("reme_guard", "reme_search")', '("reme_guard", "reme_search", "yuexi")')
