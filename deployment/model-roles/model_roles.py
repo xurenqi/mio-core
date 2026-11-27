@@ -1,0 +1,135 @@
+"""Translate existing planner messages using AgentScope's native model adapters."""
+
+import asyncio
+import json
+from time import monotonic
+from collections.abc import Mapping
+
+import httpx
+
+from agentscope.credential import DeepSeekCredential, OpenAICredential
+from agentscope.message import AssistantMsg, SystemMsg, ToolCallBlock, ToolResultBlock, UserMsg
+from agentscope.model import DeepSeekChatModel, OpenAIChatModel
+
+from model_role_config import credential, roles
+
+ADAPTERS = {"openai_chat": (OpenAIChatModel, OpenAICredential),
+            "deepseek_chat": (DeepSeekChatModel, DeepSeekCredential)}
+
+
+def available(role):
+    return role in roles()
+
+
+def messages_for_adapter(messages):
+    result = []
+    names = {}
+    for entry in messages:
+        role = entry["role"]
+        content = entry.get("content") or ""
+        if role == "system":
+            result.append(SystemMsg("system", content))
+        elif role == "user":
+            result.append(UserMsg("user", content))
+        elif role == "assistant":
+            blocks = [{"type": "text", "text": content}] if content else []
+            for call in entry.get("tool_calls", []):
+                name = call["function"]["name"]
+                names[call["id"]] = name
+                blocks.append(ToolCallBlock(id=call["id"], name=name, input=call["function"]["arguments"]))
+            result.append(AssistantMsg("assistant", blocks))
+        elif role == "tool":
+            identifier = entry["tool_call_id"]
+            block = ToolResultBlock(id=identifier, name=names[identifier], output=content)
+            if not result or result[-1].role != "assistant":
+                raise ValueError("orphan planner tool result")
+            result[-1].content.append(block)
+        else:
+            raise ValueError("unknown planner message role")
+    return result
+
+
+async def native_request(config, request, *, transport=None):
+    started = monotonic()
+    factory, credential_type = ADAPTERS[config["protocol"]]
+    kwargs = {"max_tokens": request["max_tokens"]}
+    if request.get("response_format"):
+        kwargs["response_format"] = request["response_format"]
+    if request.get("temperature") is not None:
+        kwargs["temperature"] = request["temperature"]
+    if request.get("tools"):
+        kwargs["parallel_tool_calls"] = False
+    wire_finish = []
+
+    async def verify_finish(response):
+        if response.is_success:
+            raw = await response.aread()
+            if len(raw) > 128000:
+                raise ValueError("model response exceeds wire budget")
+            choices = json.loads(raw).get("choices")
+            if not isinstance(choices, list) or len(choices) != 1:
+                raise ValueError("model response must contain one choice")
+            wire_finish.append(choices[0].get("finish_reason"))
+
+    async with httpx.AsyncClient(timeout=8.0, follow_redirects=False, transport=transport,
+                                 event_hooks={"response": [verify_finish]}) as client:
+        model = factory(
+            model=config["model"], credential=credential_type(api_key=credential(config), base_url=config["base_url"]),
+            stream=False, max_retries=0, client_kwargs={"timeout": 8.0,
+                           "max_retries": 0, "http_client": client},
+        )
+        result = await asyncio.wait_for(model(
+            messages_for_adapter(request["messages"]), tools=request.get("tools"), **kwargs
+        ), timeout=8)
+    text, calls = [], []
+    for block in result.content:
+        if block.type == "text":
+            text.append(block.text)
+        elif block.type == "tool_call":
+            calls.append({"id": block.id, "type": "function",
+                          "function": {"name": block.name, "arguments": block.input}})
+    reason = getattr(result.finished_reason, "value", result.finished_reason)
+    finish = "interrupted"
+    expected = "tool_calls" if calls else "stop"
+    if reason == "completed" and wire_finish == [expected]:
+        finish = expected
+    message = {"role": "assistant", "content": "".join(text), "tool_calls": calls}
+    if len(json.dumps(message, ensure_ascii=False).encode()) > 16000:
+        raise ValueError("model response exceeds existing limit")
+    usage = None
+    if result.usage:
+        usage = dict(result.usage) if isinstance(result.usage, Mapping) else result.usage.model_dump(mode="json")
+    return {"choices": [{"finish_reason": finish, "message": message}],
+            "usage": usage, "elapsed_ms": round((monotonic() - started) * 1000)}
+
+
+def response_for(role, request, *, profile=None):
+    profile = profile or roles().get(role)
+    if profile is None:
+        raise RuntimeError("model role not configured")
+    if request.get("tools") and "tools" not in profile["capabilities"]:
+        raise PermissionError("tool capability disabled")
+    if request.get("response_format") and "json" not in profile["capabilities"]:
+        raise PermissionError("JSON capability disabled")
+    return asyncio.run(native_request(profile, request))
+
+
+def plan(payload):
+    from reme_planner import plan as existing_plan
+
+    profile = roles().get("reasoning")
+    if profile is None:
+        return None
+    return existing_plan(lambda request: response_for("reasoning", request, profile=profile),
+                         profile["model"], payload)
+
+
+def structured(role, messages, *, max_tokens):
+    result = response_for(role, {
+        "messages": messages, "max_tokens": max_tokens, "temperature": 0.1,
+        "response_format": {"type": "json_object"},
+    })
+    choice = result["choices"][0]
+    if choice["finish_reason"] != "stop" or choice["message"]["tool_calls"]:
+        raise ValueError("invalid structured model response")
+    return json.loads(choice["message"]["content"])

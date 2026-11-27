@@ -1,0 +1,23 @@
+{
+  "reasoning": {
+    "protocol": "deepseek_chat",
+    "base_url": "https://api.deepseek.com",
+    "model": "provider-model-id",
+    "credential": "reasoning",
+    "capabilities": ["tools"]
+  },
+  "review": {
+    "protocol": "openai_chat",
+    "base_url": "https://open.bigmodel.cn/api/paas/v4",
+    "model": "provider-model-id",
+    "credential": "review",
+    "capabilities": ["json"]
+  },
+  "compression": {
+    "protocol": "openai_chat",
+    "base_url": "https://open.bigmodel.cn/api/paas/v4",
+    "model": "provider-model-id",
+    "credential": "compression",
+    "capabilities": ["json"]
+  }
+}
