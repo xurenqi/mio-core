@@ -66,11 +66,12 @@ def run(queue, owner, job_id, attempt, permit, root, core_token):
         if not await permitted():
             return {"status": "expired"}
         conversation = state["chat"]["conversation"]
-        _, recent = context_store.recent_turns(owner, conversation)
+        snapshot, recent = context_store.recent_turns(owner, conversation)
         archived = []
         if len(recent) == 5:
             archived = context_store.archive_turns(
                 owner, conversation, before=recent[0]["id"], count_text=count_text, max_tokens=3200,
+                generation=snapshot["generation"],
             )["turns"]
         proposal = await asyncio.to_thread(plan, docs, archive=archived)
         return {"status": proposal["state"], "proposal": proposal if proposal["state"] == "proposed" else None}

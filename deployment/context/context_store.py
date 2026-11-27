@@ -52,7 +52,7 @@ def commit(owner,conversation,s,parent,result,rows):
  return digest
 
 
-def archive_turns(owner, conversation, *, before, count_text, max_tokens=8000):
+def archive_turns(owner, conversation, *, before, count_text, max_tokens=8000, generation=None):
     """Read an owner-scoped page of whole, completed L4 turns."""
     from contextlib import closing
     from memory_layer_policy import L4_READ_TOKEN_LIMIT
@@ -68,8 +68,9 @@ def archive_turns(owner, conversation, *, before, count_text, max_tokens=8000):
         rows = db.execute(
             """SELECT id,generation,user,assistant FROM turns
             WHERE owner=? AND conversation=? AND assistant IS NOT NULL
+              AND (? IS NULL OR generation=?)
               AND (? IS NULL OR id<?) ORDER BY id DESC""",
-            (owner, conversation, before, before),
+            (owner, conversation, generation, generation, before, before),
         )
         for row in rows:
             cost = count_text(row["user"]) + count_text(row["assistant"]) + 12
