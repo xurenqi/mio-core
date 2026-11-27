@@ -49,7 +49,7 @@ def messages_for_adapter(messages):
     return result
 
 
-async def native_request(config, request, *, transport=None):
+async def native_request(config, request, *, transport=None, timeout=8.0):
     started = monotonic()
     factory, credential_type = ADAPTERS[config["protocol"]]
     kwargs = {"max_tokens": request["max_tokens"]}
@@ -71,16 +71,16 @@ async def native_request(config, request, *, transport=None):
                 raise ValueError("model response must contain one choice")
             wire_finish.append(choices[0].get("finish_reason"))
 
-    async with httpx.AsyncClient(timeout=8.0, follow_redirects=False, transport=transport,
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, transport=transport,
                                  event_hooks={"response": [verify_finish]}) as client:
         model = factory(
             model=config["model"], credential=credential_type(api_key=credential(config), base_url=config["base_url"]),
-            stream=False, max_retries=0, client_kwargs={"timeout": 8.0,
+            stream=False, max_retries=0, client_kwargs={"timeout": timeout,
                            "max_retries": 0, "http_client": client},
         )
         result = await asyncio.wait_for(model(
             messages_for_adapter(request["messages"]), tools=request.get("tools"), **kwargs
-        ), timeout=8)
+        ), timeout=timeout)
     text, calls = [], []
     for block in result.content:
         if block.type == "text":
@@ -111,7 +111,8 @@ def response_for(role, request, *, profile=None):
         raise PermissionError("tool capability disabled")
     if request.get("response_format") and "json" not in profile["capabilities"]:
         raise PermissionError("JSON capability disabled")
-    return asyncio.run(native_request(profile, request))
+    timeout = 18.0 if role in ("review", "compression") else 8.0
+    return asyncio.run(native_request(profile, request, timeout=timeout))
 
 
 def plan(payload):
