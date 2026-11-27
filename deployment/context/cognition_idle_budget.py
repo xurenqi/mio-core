@@ -2,6 +2,8 @@
 
 from contextlib import closing
 from datetime import datetime, timezone
+import json
+import time
 
 import context_store
 
@@ -22,6 +24,9 @@ def connect():
         CREATE TABLE IF NOT EXISTS idle_cognition_tasks(
             owner TEXT NOT NULL, task_id TEXT NOT NULL, grant_epoch INTEGER NOT NULL,
             started INTEGER NOT NULL, PRIMARY KEY(owner,task_id));
+        CREATE TABLE IF NOT EXISTS idle_cognition_config_history(
+            id INTEGER PRIMARY KEY, owner TEXT NOT NULL, grant_epoch INTEGER NOT NULL,
+            changed_at INTEGER NOT NULL, before_json TEXT NOT NULL, after_json TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS idle_cognition_calls(
             owner TEXT NOT NULL, task_id TEXT NOT NULL, request_key TEXT NOT NULL,
             role TEXT NOT NULL, day_utc TEXT NOT NULL, PRIMARY KEY(owner,task_id,request_key));
@@ -31,24 +36,52 @@ def connect():
 
 def settings(owner, epoch, update=None):
     if update is not None and (
-        not isinstance(update, dict) or set(update) != set(DEFAULTS)
-        or type(update["enabled"]) is not bool
+        not isinstance(update, dict) or not update or set(update) - DEFAULTS.keys()
+        or ("enabled" in update and type(update["enabled"]) is not bool)
         or any(type(update[key]) is not int or not low <= update[key] <= high
-               for key, (low, high) in LIMITS.items())
+               for key, (low, high) in LIMITS.items() if key in update)
     ):
         raise ValueError("invalid idle cognition limits")
-    with closing(connect()) as db, db:
-        if update is not None:
-            db.execute("INSERT OR REPLACE INTO idle_cognition_config VALUES (?,?,?,?,?,?)",
-                       (owner, *(update[key] for key in DEFAULTS)))
-            db.execute("INSERT OR REPLACE INTO idle_cognition_consent VALUES (?,?)", (owner, epoch))
+
+    def read(db):
         row = db.execute("""SELECT c.*, a.grant_epoch FROM idle_cognition_config c
                           LEFT JOIN idle_cognition_consent a ON a.owner=c.owner
                           WHERE c.owner=?""", (owner,)).fetchone()
-        if not row:
+        if row is None:
             return dict(DEFAULTS)
         return {**{key: row[key] for key in LIMITS},
                 "enabled": bool(row["enabled"] and row["grant_epoch"] == epoch)}
+
+    now = int(time.time())
+    day = datetime.fromtimestamp(now, timezone.utc).date().isoformat()
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE" if update is not None else "BEGIN")
+        current = read(db)
+        change_id = None
+        if update is not None and current != (merged := {**current, **update}):
+            db.execute("INSERT OR REPLACE INTO idle_cognition_config VALUES (?,?,?,?,?,?)",
+                       (owner, *(merged[key] for key in DEFAULTS)))
+            db.execute("INSERT OR REPLACE INTO idle_cognition_consent VALUES (?,?)", (owner, epoch))
+            after = read(db)
+            change_id = db.execute(
+                "INSERT INTO idle_cognition_config_history(owner,grant_epoch,changed_at,before_json,after_json) VALUES(?,?,?,?,?)",
+                (owner, epoch, now, json.dumps(current), json.dumps(after)),
+            ).lastrowid
+            current = after
+        used = dict(db.execute("SELECT role,COUNT(*) FROM idle_cognition_calls WHERE owner=? AND day_utc=? GROUP BY role",
+                               (owner, day)))
+        remaining = {role: max(0, current[field] - used.get(role, 0))
+                     for role, field in (("ds", "ds_daily"), ("qwen", "qwen_daily"))}
+        last = db.execute("SELECT MAX(started) FROM idle_cognition_tasks WHERE owner=?", (owner,)).fetchone()[0]
+        chat = db.execute("SELECT MAX(created) FROM turns WHERE owner=?", (owner,)).fetchone()[0]
+        estimated = None
+        if current["enabled"]:
+            estimated = max(now, int(max(last or 0, chat or 0) + current["interval_seconds"]))
+            if not remaining["ds"]:
+                estimated = max(estimated, (now // 86400 + 1) * 86400)
+        return {**current, "remaining": remaining, "quota_day_utc": day,
+                "last_wake_at": last, "next_wake_estimate_at": estimated,
+                "change_id": change_id}
 
 
 def configure(owner, *, enabled, interval_seconds, ds_daily, qwen_daily, per_task, epoch):

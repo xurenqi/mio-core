@@ -1,3 +1,4 @@
+import { idleCognitionSettings, idleFields } from './idle-cognition-settings';
 import {env,waitUntil} from 'cloudflare:workers';
 import {actor} from './control-server';
 import {remeTaskTool,notifyRemeGrantChange} from './reme-task-server';
@@ -8,6 +9,13 @@ import {callYuexi, setYuexiGrant, getYuexiGrant, yuexiGrantActive, parseYuexiGra
 const key = {type:'string',pattern:'^[A-Za-z0-9_-]{8,80}$'};
 const conversation = {type:'string',pattern:'^[A-Za-z0-9_-]{8,80}$'};
 export const YUEXI_TOOLS = [
+  {name:'yuexi_idle_get',description:'读取月汐空闲自主思考设置、UTC 剩余额度和预计唤醒时间。需要所有者独立授权。',
+   inputSchema:{type:'object',additionalProperties:false,properties:{}}},
+  {name:'yuexi_idle_update',description:'按用户明确指示修改月汐空闲思考设置，返回已保存的读回结果。仅提交要修改的字段。',
+   inputSchema:{type:'object',additionalProperties:false,minProperties:1,properties:{
+    enabled:{type:'boolean'},
+    ...Object.fromEntries(idleFields.map(([field,description,minimum,maximum])=>[field,{type:'integer',description,minimum,maximum}]))
+   }}},
   {name:'yuexi_chat',description:'月汐专用聊天或清空会话。授权入口：https://mio-core-control.xuren-qib.chatgpt.site/yuexi。续聊沿用 conversation_id，新操作使用新的 request_key。重试复用原键。',
    inputSchema:{type:'object',additionalProperties:false,required:['action','conversation_id','request_key'],
      properties:{action:{enum:['chat','clear']},conversation_id:conversation,request_key:key,message:{type:'string',maxLength:4000}}}},
@@ -17,6 +25,17 @@ export const YUEXI_TOOLS = [
 
 export async function yuexiTool(request:Request,name:string,args:unknown) {
   const owner = await actor(request);
+  if (name === 'yuexi_idle_get') {
+    if (typeof args !== 'object' || args === null || Array.isArray(args) || Object.keys(args).length) {
+      throw Error('invalid_arguments');
+    }
+    return idleCognitionSettings(owner);
+  }
+  if (name === 'yuexi_idle_update') {
+    if (args == null) throw Error('invalid_arguments');
+    return idleCognitionSettings(owner, args);
+  }
+
   const bindings = env as typeof env & {MIO_YUEXI_SECRET?:string; MIO_YUEXI_MEMORY_PILOT?:string;MIO_REME_CHAT?:string;MIO_REME_TASKS?:string};
   const secret = bindings.MIO_YUEXI_SECRET;
   if (!secret) throw Error('yuexi_unavailable');

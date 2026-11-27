@@ -1,6 +1,5 @@
-import { env } from 'cloudflare:workers';
 import { actor } from '../../../lib/control-server';
-import { remeExchange } from '../../../lib/reme-transport.mjs';
+import { idleCognitionSettings, idleFields as fields } from '../../../lib/idle-cognition-settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,13 +10,6 @@ const headers = {
   'referrer-policy': 'same-origin',
   'content-security-policy': "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
-const fields = [
-  ['interval_seconds', '唤醒间隔（秒）', 60, 604800],
-  ['ds_daily', 'DeepSeek 每日调用上限', 1, 500],
-  ['qwen_daily', '千问每日调用上限', 1, 500],
-  ['per_task', '单次任务调用上限', 1, 20],
-] as const;
-
 async function handle(request: Request) {
   try {
     const owner = await actor(request);
@@ -44,23 +36,11 @@ async function handle(request: Request) {
       }
     }
 
-    const bindings = env as typeof env & { MIO_YUEXI_SECRET?: string };
-    const grant = await bindings.DB!.prepare(
-      'SELECT enabled,limited,expires,revision FROM yuexi_grants WHERE owner=?',
-    ).bind(owner).first<{ enabled: number; limited: number; expires: number; revision: number }>();
-    const now = Date.now() / 1000;
-    if (!grant || grant.enabled !== 1 || (grant.limited !== 0 && grant.expires <= now)) {
+    const result = await idleCognitionSettings(owner, settings);
+    if (result.state === 'authorization_required') {
       return new Response('<a href="/yuexi">请先完成月汐独立授权</a>', { status: 403, headers });
     }
-    const result = await remeExchange({
-      owner, secret: bindings.MIO_YUEXI_SECRET, phase: 'idle_cognition_settings', payload: { settings },
-      grant: { active: true, epoch: grant.revision + 1, expires: Math.min(now + 5, grant.limited === 0 ? now + 5 : grant.expires) },
-    });
     const current = result.settings;
-    if (result.state !== 'done' || typeof current?.enabled !== 'boolean' ||
-        fields.some(([field, , low, high]) => !Number.isSafeInteger(current[field]) || current[field] < low || current[field] > high)) {
-      throw new Error('invalid idle settings receipt');
-    }
     if (settings) return new Response(null, { status: 303, headers: { location: origin + '/yuexi/idle', 'cache-control': 'no-store' } });
     return new Response(`<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>月汐空闲自主思考</title>
