@@ -1,0 +1,125 @@
+"""Run a pending L3.2 planning check under the existing signed task permits."""
+
+import time
+from contextlib import closing
+
+import auto_memory
+import context_store
+from auto_memory_job import corpus, fingerprint
+from context_model import public_settings
+from memory_maintenance_plan import plan
+
+QUESTION = "[YUEXI_L3_MAINTENANCE_V1]"
+KIND = "maintenance_plan"
+
+
+def submit(queue, owner, envelope):
+    if envelope["question"] != QUESTION or envelope["scope"] != "read":
+        raise PermissionError("invalid maintenance task")
+    epoch = envelope["grant"]["epoch"]
+    if auto_memory.settings_revision(owner, epoch) is None:
+        raise PermissionError("automatic memory disabled")
+    configured = public_settings()["glm_enabled"]
+    with closing(context_store.connect()) as db:
+        check = db.execute(
+            """SELECT turn_id FROM maintenance_checks
+            WHERE owner=? AND grant_epoch=? AND status IN ('waiting_glm','pending')
+            ORDER BY turn_id LIMIT 1""",
+            (owner, epoch),
+        ).fetchone()
+    if queue.one("SELECT COUNT(*) n FROM jobs")["n"] >= 512 and not queue.one(
+        "SELECT id FROM jobs WHERE owner=? AND request=?", owner, envelope["request_key"]
+    ):
+        raise PermissionError("maintenance task capacity")
+    job_id = queue.submit(owner, envelope["request_key"], QUESTION, "read")
+    with queue.tx():
+        if not queue.one("SELECT job FROM task_data WHERE job=?", job_id):
+            data = {"calls": [], "effects": [], "maintenance_revision":
+                    auto_memory.settings_revision(owner, epoch)}
+            if configured and check:
+                data.update(kind=KIND, maintenance_turn=check["turn_id"])
+            else:
+                data.update(kind="complete", answer="not_due" if configured else "waiting_glm")
+                queue.db.execute(
+                    "UPDATE jobs SET state='done',receipt=? WHERE id=?",
+                    ('{"maintenance":"' + data["answer"] + '"}', job_id),
+                )
+            queue.save_data(job_id, data)
+    return queue.report(owner, job_id)
+
+
+def run(queue, owner, job_id, attempt, permit, root):
+    job = queue.job(owner, job_id)
+    data = queue.data(job_id)
+    turn_id = data["maintenance_turn"]
+    epoch = job["epoch"]
+    revision = data["maintenance_revision"]
+
+    def check_permission():
+        current = queue.job(owner, job_id)
+        queue.auth(owner, "read", epoch)
+        if (
+            revision is None or auto_memory.settings_revision(owner, epoch) != revision
+            or current["state"] != "running" or current["attempt"] != attempt
+            or permit["scope"] != "read" or time.time() >= permit["expires"]
+        ):
+            raise PermissionError("maintenance authorization changed")
+
+    def finish(outcome):
+        data["kind"] = "complete"
+        data["answer"] = outcome
+        queue.save_data(job_id, data)
+        return {"maintenance": outcome}
+
+    with queue.tx():
+        check_permission()
+        configured = public_settings()["glm_enabled"]
+        documents = corpus(root) if configured else None
+        if documents is not None:
+            with closing(context_store.connect()) as db, db:
+                reserved = db.execute(
+                    """UPDATE maintenance_checks SET status='claimed'
+                    WHERE owner=? AND turn_id=? AND grant_epoch=?
+                    AND status IN ('waiting_glm','pending')""", (owner, turn_id, epoch),
+                ).rowcount
+        else:
+            reserved = 0
+
+    if not reserved:
+        outcome = "pending_review" if configured else "waiting_glm"
+        queue.commit(owner, job_id, attempt, permit, lambda: finish(outcome), final=True)
+        return
+
+    try:
+        with queue.tx():
+            check_permission()
+        decision = plan(documents)
+
+        def effect():
+            check_permission()
+            outcome = decision["state"]
+            with closing(context_store.connect()) as db, db:
+                current = corpus(root)
+                if current is None or fingerprint(current) != fingerprint(documents):
+                    outcome = "pending_review"
+                if outcome == "proposed":
+                    data["maintenance_proposal"] = decision
+                    data["maintenance_corpus_sha"] = fingerprint(documents)
+                result = db.execute(
+                    """UPDATE maintenance_checks SET status=?
+                    WHERE owner=? AND turn_id=? AND grant_epoch=? AND status='claimed'""",
+                    (outcome, owner, turn_id, epoch),
+                )
+                if result.rowcount != 1:
+                    raise PermissionError("maintenance check changed")
+            return finish(outcome)
+        queue.commit(owner, job_id, attempt, permit, effect, final=True)
+    except Exception:
+        # A dispatched GLM request must never be replayed after an unknown outcome.
+        with closing(context_store.connect()) as db, db:
+            db.execute(
+                """UPDATE maintenance_checks SET status='uncertain'
+                WHERE owner=? AND turn_id=? AND grant_epoch=? AND status='claimed'""",
+                (owner, turn_id, epoch),
+            )
+        raise
