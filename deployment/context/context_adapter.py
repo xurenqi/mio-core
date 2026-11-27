@@ -41,7 +41,7 @@ class _SingleCall:
             timeout=self._seconds)
 
 async def compact(history, summary, *, model=None, permit=None, budget=4096,
-                  reserve=1536, timeout=8, count_text=None):
+                  reserve=1536, timeout=8, recent_turns=5):
     """Text-only, completed chat history. Caller owns auth and durable commit.
     Never mutates original history; no direct network, database or ReMe writes.
     Caller must retain originals and bind permit to owner/session/version.
@@ -63,7 +63,7 @@ async def compact(history, summary, *, model=None, permit=None, budget=4096,
     if not (0 < reserve < budget < size * .9):
         raise ValueError("invalid context budget")
     # Never send a protected complete turn to the summary model.
-    start = protected_turn_start(rows, count_text, reserve) if count_text else len(rows) - 2
+    start = protected_turn_start(rows, recent_turns)
     if not start:
         return unchanged("unchanged")
     older = rows[:start]

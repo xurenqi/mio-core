@@ -10,6 +10,7 @@ from contextlib import closing
 import auto_memory
 import auto_memory_extraction
 from memory_layer_policy import episodic_tokens, l3_write_allowed
+from memory_layer_config import layer_settings
 
 JOB_PREFIX = "[YUEXI_AUTO_MEMORY_V1]"
 REVIEW_PREFIX = "[YUEXI_AUTO_MEMORY_REVIEW_V1]\n"
@@ -196,7 +197,7 @@ def run(queue, owner, job_id, attempt, permit, root, model_call, tool_call):
                     current_tokens = episodic_tokens(docs, count_text)
                     projected_tokens = current_tokens + count_text(content)
                     state["l3_2_tokens"] = current_tokens
-                    if not l3_write_allowed(current_tokens, projected_tokens):
+                    if not l3_write_allowed(current_tokens, projected_tokens, layer_settings()):
                         outcome = "l3_2_capacity"
                     else:
                         active()

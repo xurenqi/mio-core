@@ -6,6 +6,7 @@ import context_store as store
 from context_adapter import compact,Instructions
 from context_model import SummaryModel,count_text,settings,provider
 from memory_layer_policy import protected_turn_start
+from memory_layer_config import layer_settings
 APP=Path('/opt/mio-yuexi/reme')
 def instructions():
  return Instructions((APP/'core_instructions.txt').read_text(),(APP/'identity.txt').read_text()).render()
@@ -20,10 +21,10 @@ def build(rows,summary,current):
  out.append({'role':'user','content':current});return out
 def initialize(state,owner,conversation,current):
  s,a,rows=store.load(owner,conversation);summary=a['text'] if a else ''
- state['context']={'generation':s['generation'],'revision':s['revision'],'status':'unchanged','summary_calls':0,'budget':budget(current)}
+ layer=layer_settings()
+ state['context']={'generation':s['generation'],'revision':s['revision'],'status':'unchanged','summary_calls':0,'budget':budget(current),'recent_turns':layer.recent_turns}
  state['chat']['message']=current
- reserve=min(settings()['reserve'],state['context']['budget']//4)
- if rows and protected_turn_start(rows,count_text,reserve) and history_size(rows,summary)>=state['context']['budget']:
+ if rows and protected_turn_start(rows,layer.recent_turns) and history_size(rows,summary)>=state['context']['budget']:
   state['kind']='context';state['context']['status']='pending'
   state['messages']=build([],summary,current)
  else:state['messages']=build(rows,summary,current)
@@ -38,7 +39,7 @@ def compress_action(q,owner,jid,attempt,permit,core_token):
   r=q.job(owner,jid);q.auth(owner,'read',r['epoch'])
   return r['state']=='running' and r['attempt']==attempt and time.time()<permit['expires']
  model=SummaryModel(lambda payload:provider(deepseek,payload))
- result=asyncio.run(compact(rows,a['text'] if a else '',model=model,permit=permitted,budget=state['context']['budget'],reserve=min(settings()['reserve'],state['context']['budget']//4),timeout=9,count_text=count_text))
+ result=asyncio.run(compact(rows,a['text'] if a else '',model=model,permit=permitted,budget=state['context']['budget'],reserve=min(settings()['reserve'],state['context']['budget']//4),timeout=9,recent_turns=state['context'].get('recent_turns',5)))
  with q.tx():
   r=q.job(owner,jid);g=q.one('SELECT * FROM grants WHERE owner=?',owner)
   if r['state']!='running' or r['attempt']!=attempt or not g or not g['active'] or g['epoch']!=r['epoch']:return
