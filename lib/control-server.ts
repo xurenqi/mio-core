@@ -1,4 +1,5 @@
-import {env} from 'cloudflare:workers';
+import {env,waitUntil} from 'cloudflare:workers';
+import {tickIdleCognition} from './idle-cognition-runner.mjs';
 import {canonical,sha,sign,verify,exact,uuid,hex,validateResult,normalize} from './control-protocol.mjs';
 import {json,readBody} from './mio-server';
 import {SERVER_GUIDE} from './server-guide.generated.mjs';
@@ -96,6 +97,8 @@ export async function machine(request:Request,kind:'poll'|'ack') {
       await db().prepare("UPDATE control_jobs SET status='rejected',finished_at=? WHERE status='pending' AND temporary_grant_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM temporary_grants t WHERE t.actor_hash=control_jobs.actor_hash AND t.grant_id=control_jobs.temporary_grant_id AND t.policy_sha256=? AND t.expires_at>?)").bind(now(),SERVER_GUIDE.policy_sha256,now()).run();
       const token=(await sha(crypto.randomUUID()+crypto.randomUUID()));
       const row=await db().prepare("UPDATE control_jobs SET status='leased',lease_token=? WHERE job_id=(SELECT j.job_id FROM control_jobs j WHERE j.status='pending' AND j.expires_at>=? AND (j.temporary_grant_id IS NULL OR EXISTS (SELECT 1 FROM temporary_grants t WHERE t.actor_hash=j.actor_hash AND t.grant_id=j.temporary_grant_id AND t.policy_sha256=? AND t.expires_at>?)) AND (j.requires_approval=0 OR j.owner_approved_at IS NOT NULL) AND (j.requires_approval=0 OR j.is_doc_repair=1 OR j.approval_override=1 OR NOT EXISTS (SELECT 1 FROM behavior_state c WHERE c.actor_hash=j.actor_hash AND (c.paused=1 OR c.context_verified=0 OR c.changelog_verified=0))) AND EXISTS (SELECT 1 FROM rules_sessions s WHERE s.grant_hash=j.rules_grant_hash AND s.actor_hash=j.actor_hash AND s.policy_sha256=? AND s.accepted_at IS NOT NULL AND s.expires_at>?) ORDER BY j.created_at,j.job_id LIMIT 1) AND status='pending' RETURNING job_id,request_key,operation,payload_json,payload_sha256,created_at,expires_at,lease_token").bind(token,now(),SERVER_GUIDE.policy_sha256,now(),SERVER_GUIDE.policy_sha256,now()).first<any>();
+      const yuexiSecret=(env as typeof env & {MIO_YUEXI_SECRET?:string}).MIO_YUEXI_SECRET;
+      if(yuexiSecret)waitUntil(tickIdleCognition(db(),yuexiSecret));
       response={schema_version:1,server_id:b.server_id,nonce:b.nonce,job:row?{...row,payload:JSON.parse(row.payload_json),payload_json:undefined}:null};
     }
     const body=JSON.stringify(response);

@@ -100,3 +100,55 @@ def reserve_call(owner, task_id, request_key, epoch, role, *, now):
             return False
         return db.execute("INSERT OR IGNORE INTO idle_cognition_calls VALUES (?,?,?,?,?)",
                           (owner, task_id, request_key, role, day)).rowcount == 1
+
+
+QUESTION = "[YUEXI_IDLE_COGNITION_V1]"
+
+
+def activity(queue, owner):
+    chat_running = queue.one(
+        """SELECT COUNT(*) n FROM jobs j JOIN task_data t ON j.id=t.job
+           WHERE j.owner=? AND j.state IN ('queued','running')
+           AND json_type(t.state_json,'$.chat')='object'""", owner,
+    )["n"] > 0
+    with closing(context_store.connect()) as db:
+        last_chat = db.execute("SELECT MAX(created) FROM turns WHERE owner=?", (owner,)).fetchone()[0]
+    return last_chat or 0, chat_running
+
+
+def wake(queue, owner, envelope):
+    from cognition_prompts import prompt
+
+    if envelope["scope"] != "read" or envelope["question"] != QUESTION:
+        raise PermissionError("invalid idle task")
+    epoch = envelope["grant"]["epoch"]
+    with queue.tx():
+        queue.auth(owner, "read", epoch)
+        old = queue.one("SELECT id FROM jobs WHERE owner=? AND request=?", owner, envelope["request_key"])
+        if old and queue.one("SELECT job FROM task_data WHERE job=?", old["id"]):
+            return queue.report(owner, old["id"])
+        if not settings(owner, epoch)["enabled"]:
+            return {"state": "disabled"}
+        last, busy = activity(queue, owner)
+        now = queue.clock()
+        if now >= envelope["grant"]["expires"] or busy:
+            return {"state": "disabled"}
+        if queue.one("SELECT COUNT(*) n FROM jobs")["n"] >= 512:
+            return {"state": "disabled"}
+    # Start records admission once even if the transport loses the response.
+    import uuid
+    admission = uuid.uuid4().hex
+    if not start(owner, admission, epoch, now=now, last_chat=last, chat_running=busy):
+        return {"state": "disabled"}
+    job = queue.submit(owner, envelope["request_key"], QUESTION, "read")
+    with queue.tx():
+        if not queue.one("SELECT job FROM task_data WHERE job=?", job):
+            queue.save_data(job, {
+                "kind": "model", "idle_cognition": admission, "mcp_tools": [],
+                "messages": [
+                    {"role": "system", "content": prompt("ds_l0") + "\n\n" + prompt("ds_l1")},
+                    {"role": "user", "content": "空闲自主思考任务。选择一个方向作简短思考，也可以直接结束。请简短记录想法。"},
+                ],
+                "seen": [], "calls": [], "effects": [], "fetched": {},
+            })
+    return queue.report(owner, job)
