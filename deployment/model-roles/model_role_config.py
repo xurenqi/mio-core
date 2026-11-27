@@ -8,7 +8,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROLE_FILE = Path("/opt/mio-yuexi/reme/model-roles.json")
+MANAGED_FILE = Path("/var/lib/mio-yuexi-reme/model-roles-sites.json")
 CREDENTIAL_DIR = Path("/var/lib/mio-yuexi-reme/model-credentials")
+MANAGED_CREDENTIAL_DIR = Path("/var/lib/mio-yuexi-reme/model-credentials-sites")
 ROLES = {"reasoning": {"tools"}, "review": {"json"}, "compression": {"json"}}
 PROTOCOLS = {"openai_chat", "deepseek_chat"}
 
@@ -25,14 +27,22 @@ def load_json(path, *, credential=False):
         return json.load(stream)
 
 
-def roles():
+def read_roles(path, *, managed=False):
     try:
-        data = load_json(ROLE_FILE)
+        data = load_json(path, credential=managed)
     except FileNotFoundError:
         return {}
     if not isinstance(data, dict) or set(data) - ROLES.keys():
         raise ValueError("invalid model role mapping")
     return {role: validate(role, config) for role, config in data.items()}
+
+
+def managed_roles():
+    return read_roles(MANAGED_FILE, managed=True)
+
+
+def roles():
+    return {**read_roles(ROLE_FILE), **managed_roles()}
 
 
 def validate(role, config):
@@ -54,12 +64,19 @@ def validate(role, config):
     return config
 
 
-def credential(config):
-    data = load_json(CREDENTIAL_DIR / (config["credential"] + ".json"), credential=True)
+def validate_key(key):
     if (
-        not isinstance(data, dict) or set(data) != {"api_key"}
-        or not isinstance(data["api_key"], str) or not 1 <= len(data["api_key"]) <= 4096
-        or any(ord(char) < 33 or ord(char) > 126 for char in data["api_key"])
+        not isinstance(key, str) or not 1 <= len(key) <= 4096
+        or any(ord(char) < 33 or ord(char) > 126 for char in key)
     ):
         raise ValueError("invalid model credential")
-    return data["api_key"]
+    return key
+
+
+def credential(config):
+    ref = config["credential"]
+    directory = MANAGED_CREDENTIAL_DIR if re.fullmatch(r"sites-[a-f0-9]{32}", ref) else CREDENTIAL_DIR
+    data = load_json(directory / (ref + ".json"), credential=True)
+    if not isinstance(data, dict) or set(data) != {"api_key"}:
+        raise ValueError("invalid model credential")
+    return validate_key(data["api_key"])
