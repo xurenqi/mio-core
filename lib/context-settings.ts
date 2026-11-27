@@ -12,11 +12,12 @@ export async function contextSettings(owner:string,settings:unknown=null){
 }
 const esc=(s:unknown)=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
 export async function contextSettingsPage(request:Request){
- const headers={'content-type':'text/html; charset=utf-8','cache-control':'private, no-store','referrer-policy':'no-referrer','content-security-policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'unsafe-inline'"};
+ const headers={'content-type':'text/html; charset=utf-8','cache-control':'private, no-store','referrer-policy':'same-origin','content-security-policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; style-src 'unsafe-inline'"};
  try{
   const owner=await actor(request);
   if(request.method==='POST'){
-   if(request.headers.get('origin')!==origin||request.headers.get('content-type')?.split(';')[0]!=='application/x-www-form-urlencoded')return new Response('请求被拒绝',{status:403,headers});
+   if(request.headers.get('origin')!==origin)return new Response('请从控制中心的上下文设置页提交。',{status:403,headers});
+   if(request.headers.get('content-type')?.split(';')[0]!=='application/x-www-form-urlencoded')return new Response('表单格式无效。',{status:415,headers});
    const body=await request.text();if(body.length>4000)return new Response('输入过长',{status:400,headers});
    const form=new URLSearchParams(body),keys=[...form.keys()];
    if(new Set(keys).size!==keys.length||keys.some(k=>!['glm_enabled','model','api_key','budget','clear_key'].includes(k)))return new Response('表单无效',{status:400,headers});
