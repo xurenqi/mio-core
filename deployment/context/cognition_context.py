@@ -30,6 +30,7 @@ def messages(owner, root, conversation, current, write_allowed):
         "本轮获准提交正式变更提案。审核和程序提交前，任何提案都未生效。"
         if write_allowed else "本轮现有正式记忆工具为只读。"
     )
+    scope += " 每个推理步骤最多调用一个工具。需要多个工具时，先调用一个，收到结果后再决定。未获得批准前只能称为提案。"
     output = [{"role": "system", "content": prompt("ds_l0") + "\n\n[L1]\n" + prompt("ds_l1") + "\n\n" + scope}]
     active = active_cognition(root)
     if active:
