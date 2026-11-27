@@ -1,3 +1,4 @@
+import { cognitionAdmin, cognitionAdminTool } from './cognition-admin';
 import { idleCognitionSettings, idleFields } from './idle-cognition-settings';
 import {env,waitUntil} from 'cloudflare:workers';
 import {actor} from './control-server';
@@ -9,6 +10,7 @@ import {callYuexi, setYuexiGrant, getYuexiGrant, yuexiGrantActive, parseYuexiGra
 const key = {type:'string',pattern:'^[A-Za-z0-9_-]{8,80}$'};
 const conversation = {type:'string',pattern:'^[A-Za-z0-9_-]{8,80}$'};
 export const YUEXI_TOOLS = [
+  cognitionAdminTool,
   {name:'yuexi_idle_get',description:'读取月汐空闲自主思考设置、UTC 剩余额度和预计唤醒时间。需要所有者独立授权。',
    inputSchema:{type:'object',additionalProperties:false,properties:{}}},
   {name:'yuexi_idle_update',description:'按用户明确指示修改月汐空闲思考设置，返回已保存的读回结果。仅提交要修改的字段。',
@@ -25,6 +27,7 @@ export const YUEXI_TOOLS = [
 
 export async function yuexiTool(request:Request,name:string,args:unknown) {
   const owner = await actor(request);
+  if (name === cognitionAdminTool.name) return cognitionAdmin(owner, args);
   if (name === 'yuexi_idle_get') {
     if (typeof args !== 'object' || args === null || Array.isArray(args) || Object.keys(args).length) {
       throw Error('invalid_arguments');
