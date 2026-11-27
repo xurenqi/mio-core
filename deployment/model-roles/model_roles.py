@@ -4,6 +4,7 @@ import asyncio
 import json
 from time import monotonic
 from collections.abc import Mapping
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -59,6 +60,14 @@ async def native_request(config, request, *, transport=None, timeout=8.0):
         kwargs["temperature"] = request["temperature"]
     if request.get("tools"):
         kwargs["parallel_tool_calls"] = False
+    model_name = config["model"].lower()
+    if (
+        request.get("response_format") == {"type": "json_object"}
+        and config["protocol"] == "openai_chat"
+        and urlsplit(config["base_url"]).hostname == "dashscope.aliyuncs.com"
+        and model_name.startswith("qwen") and "thinking" not in model_name
+    ):
+        kwargs["extra_body"] = {"enable_thinking": False}
     wire_finish = []
 
     async def verify_finish(response):
