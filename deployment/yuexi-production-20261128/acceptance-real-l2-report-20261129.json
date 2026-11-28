@@ -1,0 +1,110 @@
+{
+  "passed": true,
+  "task_id": "b248ee87f8af47318f4dcb70c0f77a91",
+  "isolation": "synthetic owner/data/issuer",
+  "permits": 3,
+  "stages": [
+    {
+      "step": 1,
+      "state": "queued",
+      "next": "formal_change_review",
+      "phase": "supplement",
+      "usage": [
+        {
+          "role": "review",
+          "provider": "qwen",
+          "input": 525,
+          "output": 100,
+          "elapsed_ms": 2283,
+          "stage": "formal_change_review",
+          "stage_started_at": 1795886969.5293176,
+          "stage_finished_at": 1795886971.8306704
+        }
+      ]
+    },
+    {
+      "step": 2,
+      "state": "queued",
+      "next": "formal_change_review",
+      "phase": "review",
+      "usage": [
+        {
+          "role": "review",
+          "provider": "qwen",
+          "input": 525,
+          "output": 100,
+          "elapsed_ms": 2283,
+          "stage": "formal_change_review",
+          "stage_started_at": 1795886969.5293176,
+          "stage_finished_at": 1795886971.8306704
+        },
+        {
+          "role": "reasoning",
+          "provider": "deepseek",
+          "input": 222,
+          "output": 278,
+          "elapsed_ms": 1774,
+          "stage": "formal_change_review",
+          "stage_started_at": 1795886971.9887562,
+          "stage_finished_at": 1795886973.7966888
+        }
+      ]
+    },
+    {
+      "step": 3,
+      "state": "done",
+      "next": "complete",
+      "phase": "review",
+      "usage": [
+        {
+          "role": "review",
+          "provider": "qwen",
+          "input": 525,
+          "output": 100,
+          "elapsed_ms": 2283,
+          "stage": "formal_change_review",
+          "stage_started_at": 1795886969.5293176,
+          "stage_finished_at": 1795886971.8306704
+        },
+        {
+          "role": "reasoning",
+          "provider": "deepseek",
+          "input": 222,
+          "output": 278,
+          "elapsed_ms": 1774,
+          "stage": "formal_change_review",
+          "stage_started_at": 1795886971.9887562,
+          "stage_finished_at": 1795886973.7966888
+        },
+        {
+          "role": "review",
+          "provider": "qwen",
+          "input": 960,
+          "output": 113,
+          "elapsed_ms": 1557,
+          "stage": "formal_change_review",
+          "stage_started_at": 1795886973.8269367,
+          "stage_finished_at": 1795886975.3894396
+        }
+      ]
+    }
+  ],
+  "model_roles": [
+    [
+      "qwen",
+      "formal_change_review"
+    ],
+    [
+      "deepseek",
+      "formal_change_review"
+    ],
+    [
+      "qwen",
+      "formal_change_review"
+    ]
+  ],
+  "evidence_rounds": 1,
+  "effects": [],
+  "signed_messages": 39,
+  "mutation_commit_executed": false
+}

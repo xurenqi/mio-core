@@ -102,7 +102,7 @@ def run(runtime_credential):
 def launch(runtime_credential):
     """Temporary host hook: consume once, launch in a separate process namespace."""
     import subprocess, threading
-    marker=Path(__file__).with_name('v1-acceptance-request')
+    marker=Path('/var/lib/mio-yuexi-reme/v1-acceptance-request')
     if not marker.exists():return
     marker.rename(marker.with_suffix('.consumed'))
     report=Path('/var/lib/mio-yuexi-reme/v1-l2-real-signed-report.json')

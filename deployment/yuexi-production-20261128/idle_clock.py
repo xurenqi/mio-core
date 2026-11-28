@@ -13,6 +13,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def start(shared_secret):
     global _started
+    if os.environ.get('MIO_YUEXI_IDLE_CLOCK_ENABLED') != '1':
+        return
     access = Path(os.environ.get('CREDENTIALS_DIRECTORY', '/nonexistent')) / 'site-clock-access'
     if _started or not access.is_file():
         return
@@ -37,7 +39,7 @@ def start(shared_secret):
                 if not hmac.compare_digest(expected,stamp) or reply!={'accepted':True,'nonce':payload['nonce']}:
                     raise ValueError('clock acknowledgement')
             except Exception as error:
-                print('Yuexi idle clock: '+type(error).__name__,flush=True)
+                print('Yuexi idle clock: '+type(error).__name__+' '+str(getattr(error,'code',''))+' '+str(getattr(error,'headers',{}).get('server',''))+' '+str(getattr(error,'headers',{}).get('cf-mitigated','')),flush=True)
             # No model or task retries here; existing admission/budgets decide each tick.
             time.sleep(60)
     threading.Thread(target=clock,name='yuexi-idle-clock',daemon=True).start()
