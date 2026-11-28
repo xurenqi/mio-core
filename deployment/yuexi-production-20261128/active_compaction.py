@@ -54,6 +54,38 @@ async def tool_schema():
 
 
 def run(queue, owner, job_id, attempt, permit, root, core_token):
+    """Stage the same autonomous planner; formal writes remain post-chat work."""
+    from auto_memory import settings_revision
+    state = queue.data(job_id)
+    job = queue.job(owner, job_id)
+    validate_call(state, owner, job["epoch"])
+
+    def stage():
+        validate_call(state, owner, job["epoch"])
+        revision = settings_revision(owner, job["epoch"])
+        if revision is None:
+            raise PermissionError("automatic memory disabled")
+        state.update(kind="maintenance_plan", maintenance_active=True,
+                     maintenance_revision=revision)
+        queue.save_data(job_id, state)
+        return {"tool": NAME, "status": "planning"}
+
+    return queue.commit(owner, job_id, attempt, permit, stage)
+
+
+def finish(state, status, reason=None):
+    """Pair the original chat tool call and resume chat without committing memory."""
+    call = state["pending"]
+    state["messages"].append({"role": "tool", "tool_call_id": call["id"],
+        "content": json.dumps({"status": status, "layer": "L3.2",
+                                **({"reason": reason} if reason else {})})})
+    state["calls"].append(NAME)
+    state.pop("pending", None)
+    state.pop("maintenance_active", None)
+    state["kind"] = "model"
+
+
+def run_legacy(queue, owner, job_id, attempt, permit, root, core_token):
     from auto_memory_job import corpus
     from auto_memory import settings_revision
     from memory_maintenance_plan import plan, l2_reference, l31_reference

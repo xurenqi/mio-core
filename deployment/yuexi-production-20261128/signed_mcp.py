@@ -32,6 +32,12 @@ def model_payload(root, state, scope, expires, owner=None, epoch=None):
     data = {"messages": state["messages"], "scope": scope}
     if state.get("idle_cognition"):
         return dict(data, mcp_tools=[])
+    from notebook_tools import focused_catalog as notebook_focus
+    focused_notebook=notebook_focus(state,scope)
+    if focused_notebook is not None:
+        data["mcp_tools"]=focused_notebook
+        state["mcp_tools"]=focused_notebook
+        return data
     from active_compaction import NAME, requested, can_offer, tool_schema
     offer = can_offer(state, owner, epoch) and len(state.get("calls", [])) < (4 if scope == "write" else 2)
     # Text matching is only an optional focus preference.
@@ -81,10 +87,55 @@ def model_payload(root, state, scope, expires, owner=None, epoch=None):
     return data
 
 
+def read_batch(result, state, legacy):
+    """Validate the entire legacy read-only batch before staging any action."""
+    from copy import deepcopy
+    from reme_schema import READ, bounded
+    message = result["message"]
+    calls = message.get("tool_calls")
+    if (result.get("finish_reason") != "tool_calls" or message.get("role") != "assistant"
+            or not isinstance(calls, list) or len(calls) < 2
+            or len(state.get("calls", [])) + len(calls) > 2
+            or state.get("idle_cognition") or state.get("pending") or state.get("read_batch_pending")):
+        raise ValueError("invalid read batch or retrieval budget")
+    catalog = {t["function"]["name"] for t in state.get("mcp_tools", [])}
+    work = deepcopy(state)
+    pending = []
+    for call in calls:
+        name = call["function"]["name"]
+        if name not in READ or name not in catalog:
+            raise PermissionError("read batch tool not offered or not read-only")
+        one = {"finish_reason": "tool_calls",
+               "message": {"role": "assistant", "content": "", "tool_calls": [call]}}
+        legacy(one, work, "read")
+        pending.append(work.pop("pending"))
+        work["calls"].append(name)  # simulate budget only; no action or receipt
+        work["messages"] = list(state["messages"])
+    work["calls"] = list(state["calls"])
+    work["messages"].append({k: message[k] for k in ("role", "content", "tool_calls") if k in message})
+    work["pending"] = pending[0]
+    work["read_batch_pending"] = pending[1:]
+    work["kind"] = "tool"
+    bounded(work)
+    return {"state": work}
+
+
+def advance_read_batch(state):
+    """Called only after the current signed read has a confirmed result."""
+    pending = state.get("read_batch_pending")
+    if pending:
+        state["pending"] = pending.pop(0)
+        state["kind"] = "tool"
+        if not pending:
+            state.pop("read_batch_pending")
+
+
 def model_result_or_legacy(result, state, scope, legacy):
     calls = result["message"].get("tool_calls") or []
     if not calls:
         return legacy(result, state, scope)
+    if len(calls) > 1 and scope == "read" and state.get("chat") and not state["chat"].get("write_allowed"):
+        return read_batch(result, state, legacy)
     name = calls[0]["function"]["name"]
     catalog = {item["function"]["name"]: item for item in state.get("mcp_tools", [])}
     if not EXTERNAL.fullmatch(name):

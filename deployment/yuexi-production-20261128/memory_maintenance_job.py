@@ -54,7 +54,9 @@ def submit(queue, owner, envelope):
 
 
 def run(queue, owner, job_id, attempt, permit, root):
-    if queue.data(job_id).get("maintenance_preview") is True:
+    data = queue.data(job_id)
+    job = queue.job(owner, job_id)
+    if data.get("maintenance_active") is True or data.get("maintenance_preview") is True or (job["scope"] == "write" and data.get("source_job")):
         from l4_preview_job import run as preview_run
         return preview_run(queue, owner, job_id, attempt, permit, root)
     job = queue.job(owner, job_id)

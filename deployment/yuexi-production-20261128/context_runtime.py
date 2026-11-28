@@ -1,0 +1,40 @@
+"""L3.1 rolling context: raw recent turns only, with no model summarization."""
+
+from pathlib import Path
+
+import cognition_context
+from cognition_prompts import prompt
+from context_model import settings
+from reme_runtime import owner_root
+
+APP = Path("/opt/mio-yuexi/reme")
+
+
+def instructions():
+    return prompt("ds_l0") + "\n\n[L1]\n" + prompt("ds_l1")
+
+
+def initialize(state, owner, conversation, current):
+    snapshot, messages = cognition_context.messages(
+        owner, owner_root(owner), conversation, current, state["chat"].get("write_allowed", False),
+    )
+    state["chat"]["message"] = current
+    state["context"] = {
+        "generation": snapshot["generation"], "revision": snapshot["revision"],
+        "status": "raw_window", "summary_calls": 0, "budget": settings()["budget"],
+        "recent_turns": 5,
+    }
+    state["messages"] = messages
+    state["kind"] = "model"
+
+
+def compress_action(queue, owner, job_id, attempt, permit, core_token):
+    """Retire already-queued legacy stages through the same signed action receipt."""
+    def effect():
+        state = queue.data(job_id)
+        chat = state["chat"]
+        initialize(state, owner, chat["conversation"], chat["message"])
+        queue.save_data(job_id, state)
+        return {"context": "raw_window", "summary_calls": 0}
+
+    queue.commit(owner, job_id, attempt, permit, effect)

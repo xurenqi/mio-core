@@ -35,15 +35,16 @@ def entries(items,rows,proof):
         original="\n".join(known[s]["text"] for s in sources)
         if MARK in text and text not in original:raise ValueError("model_supplied_l4_marker")
         cited=[proof[i] for i in ids]
+        record_times=cited+[r for sid in sources for r in known[sid].get("l4_inherited",[])]
         archive_text="\n".join(r["user"]+"\n"+r["assistant"] for r in cited)
         for value in ISO.findall(text):
             if value in original or value in archive_text:continue
             if len(value)==10:
-                ok=any(r["created_utc"].startswith(value) for r in cited)
+                ok=any(r["created_utc"].startswith(value) for r in record_times)
             elif value[2:3]==":":
-                ok=any(r["created_utc"].split("T",1)[1]==value for r in cited)
+                ok=any(r["created_utc"].split("T",1)[1]==value for r in record_times)
             else:
-                try:ok=any(absolute(value.replace(" ","T"))==absolute(r["created_utc"]) for r in cited)
+                try:ok=any(absolute(value.replace(" ","T"))==absolute(r["created_utc"]) for r in record_times)
                 except ValueError:ok=False
             if not ok:raise ValueError("unverified_l4_timestamp")
         # Program attaches source metadata; it is not a claim that the model's interpretation is true.

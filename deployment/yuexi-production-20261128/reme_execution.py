@@ -188,7 +188,9 @@ def execute(owner,jid,attempt,permit,core_token,path=None,model_caller=None,tool
      record=json.loads(out['answer']);state['fetched'][record['path']]=record['revision']
      state.setdefault('effects',[]).append({k:record[k] for k in ('path','revision','previous_version') if k in record})
     state['messages'].append({'role':'tool','tool_call_id':pending['id'],'content':json.dumps(out,ensure_ascii=False)})
-    state['calls'].append(name);state['kind']='model';state.pop('pending');bounded(state)
+    state['calls'].append(name);state['kind']='model';state.pop('pending')
+    from signed_mcp import advance_read_batch
+    advance_read_batch(state);bounded(state)
     if name in ('search','memory_fetch') and state.get('chat') and not out['isError']:
      try:
       from copy import deepcopy

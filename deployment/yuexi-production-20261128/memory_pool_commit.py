@@ -9,6 +9,7 @@ from auto_memory_job import fingerprint, receipt
 from context_model import count_text
 from l32_transfer import episodic_documents
 from memory_layer_policy import EPISODIC_FILENAME
+from memory_layer_config import layer_settings
 
 def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
@@ -19,7 +20,7 @@ def pool_metadata(result,docs):
     if (not 1<=len(docs)<=18 or anchor not in docs
         or any(not EPISODIC_FILENAME.fullmatch(n) for n in docs)
         or not isinstance(content,str) or not content.strip() or len(content.encode())>12000
-        or count_text(content)>=sum(count_text(t) for t in docs.values())):
+        or (layer_settings().l32_require_savings and count_text(content)>=sum(count_text(t) for t in docs.values()))):
         raise ValueError("invalid pool proposal")
     return {"anchor":anchor,"revisions":{n:sha(t) for n,t in sorted(docs.items())},
             "result_revision":sha(content)}
