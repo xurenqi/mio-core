@@ -1,11 +1,11 @@
 """Deterministic provenance only: validate returned raw records and literal timestamps."""
-import re,sqlite3
+import re,sqlite3,json
 from contextlib import closing
 import context_store
 from l4_read_mcp import ts
 from system_clock import absolute
 from maintenance_lookup import snapshot
-ISO=re.compile(r"(?<![0-9])(?:\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?|\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)(?![0-9])")
+ISO=re.compile(r"(?<![0-9])(?:\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?|\d{2}:\d{2}:\d{2}(?:\.\d+)?Z|(?:\d{4}年)?\d{1,2}月\d{1,2}日)(?![0-9])")
 MARK="【L4依据："
 def verified(owner,c):
     if not c["results"]:return {}
@@ -60,6 +60,17 @@ def inherited(owner,rows):
         for source in rows:
             row=dict(source); compacted=row.pop("_compacted",False)
             body=row["text"]
+            if not compacted and body.startswith("# 自动转存对话（原文资料）\n\n"):
+                try:
+                    raw=json.loads(body.split("\n\n",1)[1]);tid=raw["turn_id"]
+                    if type(tid) is not int or not 0<tid<=9223372036854775807:
+                        raise ValueError("invalid raw source")
+                    saved=db.execute("SELECT created,user,assistant,conversation,generation FROM turns WHERE owner=? AND id=? AND assistant IS NOT NULL",(owner,tid)).fetchone()
+                    if saved is None or any(raw.get(k)!=saved[k] for k in ("user","assistant","conversation","generation")):
+                        raise ValueError("invalid raw source")
+                except (ValueError,KeyError,TypeError,AttributeError) as exc:
+                    raise ValueError("unverified_l32_raw_source") from exc
+                row["l4_inherited"]=[{"turn_id":tid,"created_utc":ts(saved["created"])}]
             if not compacted or MARK not in body:
                 result.append(row);continue
             if body.count(MARK)!=1 or not body.endswith("】"):

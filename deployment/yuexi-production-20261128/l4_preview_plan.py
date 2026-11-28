@@ -65,8 +65,14 @@ def _plan(documents, suggestion=None, archive=None, *, l2="", owner=None, notebo
     # last_used is operational access metadata, never an event timestamp.
     # Supply order for retention decisions; keep the exact dates in program-owned rows.
     ordered=sorted({r["last_used"] for r in rows})
-    public_rows=[{**{k:v for k,v in r.items() if k!="last_used"},
-                  "recency_order":ordered.index(r["last_used"])} for r in rows]
+    public_rows=[]
+    for r in rows:
+        public={k:v for k,v in r.items() if k not in ("last_used","l4_inherited")}
+        raw=quote_proof[r["id"]].get("raw")
+        if raw:
+            public["text"]=json.dumps({"historical_dialogue":{"user":raw[1],"assistant":raw[2]}},ensure_ascii=False)
+        public["recency_order"]=ordered.index(r["last_used"])
+        public_rows.append(public)
     body={"documents":public_rows,"l2_read_only_reference":l2}
     if refs:
         body["notebook_read_only_reference"]=refs
