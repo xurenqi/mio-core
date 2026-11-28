@@ -25,7 +25,13 @@ def parse(value):
         if exc.msg=="Extra data":code="l4_json_trailing_data"
         elif exc.pos>=max(0,len(s)-1) or exc.msg.startswith("Unterminated string"):code="l4_json_incomplete"
         else:code="l4_json_invalid_syntax"
-        raise ValueError(code) from exc
+        error=ValueError(code)
+        # Structural diagnostics only: never retain rejected memory text.
+        error.format_diagnostic={"stage":"json_syntax","message":exc.msg,
+            "position":exc.pos,"line":exc.lineno,"column":exc.colno,
+            "characters":len(s),"nearby_structure":"".join(
+                c if c in '{}[],:"\\ \n\r\t' else '?' for c in s[max(0,exc.pos-24):exc.pos+24])}
+        raise error from exc
     if not isinstance(result,dict):raise ValueError("l4_json_not_object")
     return result
 ERROR_CODES=frozenset({"l4_json_duplicate_field","l4_json_nonfinite","l4_json_wrong_type","l4_json_over_budget","l4_json_empty","l4_json_invalid_fence","l4_json_not_object","l4_json_trailing_data","l4_json_incomplete","l4_json_invalid_syntax"})

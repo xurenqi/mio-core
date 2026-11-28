@@ -166,7 +166,8 @@ def _plan(documents, suggestion=None, archive=None, *, l2="", owner=None, notebo
                 reason=str(exc)
             else:
                 reason="invalid_lookup_model_output"
-            return {"state":"pending_review","reason":reason}
+            return {"state":"pending_review","reason":reason,
+                    **({"format_diagnostic":exc.format_diagnostic} if hasattr(exc,"format_diagnostic") else {})}
     else:
         try:
             decision = structured("compression", [

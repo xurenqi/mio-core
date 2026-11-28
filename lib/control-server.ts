@@ -1,5 +1,5 @@
 import {env,waitUntil} from 'cloudflare:workers';
-import {tickIdleCognition} from './idle-cognition-runner.mjs';
+import {tickIdleCognition,idleClockRequest} from './idle-cognition-runner.mjs';
 import {canonical,sha,sign,verify,exact,uuid,hex,validateResult,normalize} from './control-protocol.mjs';
 import {json,readBody} from './mio-server';
 import {SERVER_GUIDE} from './server-guide.generated.mjs';
@@ -73,6 +73,14 @@ export async function machine(request:Request,kind:'poll'|'ack') {
   const pathname='/api/control/'+kind;
   let raw:string;
   try{raw=await readBody(request,524288);}catch{return json({error:'invalid_body'},400);}
+  if(kind==='poll'&&request.headers.has('x-mio-yuexi-clock')) {
+    const secret=(env as typeof env & {MIO_YUEXI_SECRET?:string}).MIO_YUEXI_SECRET;
+    const accepted=await idleClockRequest(secret,raw,request.headers.get('x-mio-yuexi-clock'));
+    if(!accepted||!secret)return json({error:'unauthorized'},401);
+    waitUntil(tickIdleCognition(db(),secret));
+    return new Response(accepted.reply,{headers:{'content-type':'application/json','cache-control':'no-store',
+      'x-mio-yuexi-clock-reply':accepted.signature}});
+  }
   const timestamp=request.headers.get('x-mio-control-timestamp')||'';
   if(!/^\d{10}$/.test(timestamp)||Math.abs(now()-Number(timestamp))>90||!await verify(env.MIO_CONTROL_SECRET,'mio-control-request-v1\n'+timestamp+'\nPOST\n'+pathname+'\n'+raw,request.headers.get('x-mio-control-signature')))return json({error:'unauthorized'},401);
   try {

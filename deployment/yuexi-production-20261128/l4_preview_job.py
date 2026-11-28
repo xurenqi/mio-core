@@ -148,6 +148,8 @@ def run(queue, owner, job_id, attempt, permit, root):
             # Persist only a plan under the running job's current grant.
             check_permission(require_permit=False)
             outcome = decision["state"]
+            if "format_diagnostic" in decision:
+                data["maintenance_format_diagnostic"] = decision["format_diagnostic"]
             next_stage = False
             from l32_transfer import episodic_documents
             current = dict(episodic_documents(root))

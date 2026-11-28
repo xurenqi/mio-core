@@ -160,7 +160,8 @@ def wake(queue, owner, envelope):
         old = queue.one("SELECT id FROM jobs WHERE owner=? AND request=?", owner, envelope["request_key"])
         if old and queue.one("SELECT job FROM task_data WHERE job=?", old["id"]):
             return queue.report(owner, old["id"])
-        if not settings(owner, epoch)["enabled"]:
+        budget = settings(owner, epoch)
+        if not budget["enabled"] or budget["remaining"]["ds"] <= 0:
             return {"state": "disabled"}
         last, busy = activity(queue, owner)
         now = queue.clock()
