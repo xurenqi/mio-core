@@ -46,6 +46,14 @@ def run_pool(queue,owner,job_id,attempt,permit,root,tool_call,proposal,status):
     cursor=state.get("pool_cursor",0)
     if type(cursor)is not int or not 0<=cursor<=len(victims):
         raise PermissionError("invalid pool cursor")
+    if cursor == 0 and len(sources) > 24 - job["step"]:
+        # Reject before the first pool mutation, including legacy staged plans.
+        # Never enlarge the executor ceiling or discover exhaustion mid-pool.
+        def stop_before_write():
+            state.update(kind="complete", answer="stage_budget_exceeded")
+            queue.save_data(job_id, state)
+            return {"formal_change":"stage_budget_exceeded"}
+        return queue.commit(owner,job_id,attempt,permit,stop_before_write,final=True)
     final=cursor==len(victims)
 
     def verify():

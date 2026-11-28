@@ -3,9 +3,8 @@ from pathlib import Path
 from reme.components import R
 from reme.components.as_embedding import BaseAsEmbedding
 from reme.components.embedding_store.local_embedding_store import LocalEmbeddingStore
-sys.path.insert(0,'/home/ubuntu/memory-core-v2-dev-20261126/src')
 sys.path.append('/home/ubuntu/yuexi-embedding-pilot.tCM0C7/venv/lib/python3.12/site-packages')
-from memory_core.e5_v2 import E5Embedder
+from yuexi_e5 import E5Embedder
 @R.register('pilot_e5')
 class PilotE5(BaseAsEmbedding):
  async def _start(self):

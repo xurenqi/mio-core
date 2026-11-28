@@ -96,7 +96,19 @@ def run(queue, owner, job_id, attempt, permit, root):
     with queue.tx():
         check_permission()
         configured = available("compression")
-        documents = corpus(root) if configured else None
+        if configured and not preview and not active:
+            # Keep the server's existing 24-action ceiling. Reserve every possible
+            # L4 read and following plan, plus one guarded write per selected file.
+            if "maintenance_batch_limit" not in data:
+                data["maintenance_batch_limit"] = min(18, max(0,
+                    24 - job["step"] - (1 + 2 * lookup.MAX_SEARCHES)))
+                queue.save_data(job_id, data)
+            limit = data["maintenance_batch_limit"]
+            if type(limit) is not int or not 0 <= limit <= 18:
+                raise PermissionError("invalid maintenance action budget")
+            documents = corpus(root, max_documents=limit) if limit else None
+        else:
+            documents = corpus(root) if configured else None
         if documents is not None and active:
             reserved = True
         elif documents is not None and preview:

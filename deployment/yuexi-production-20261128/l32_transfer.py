@@ -158,12 +158,14 @@ def episodic_documents(root):
         yield p.name,p.read_text(encoding="utf-8")
 
 
-def maintenance_corpus(root):
+def maintenance_corpus(root, *, max_documents=18):
     """Select a bounded batch; an oversized layer must not disable maintenance."""
+    if type(max_documents) is not int or not 1 <= max_documents <= 18:
+        raise ValueError("invalid maintenance document budget")
     docs=list(episodic_documents(root))
     selected={}
     for name,text in sorted(docs,key=lambda item:(-len(item[1].encode()),item[0])):
         trial={**selected,name:text}
-        if len(trial)<=18 and len(json.dumps(trial,ensure_ascii=False).encode())<=18000:
+        if len(trial)<=max_documents and len(json.dumps(trial,ensure_ascii=False).encode())<=18000:
             selected=trial
     return selected if selected or not docs else None
