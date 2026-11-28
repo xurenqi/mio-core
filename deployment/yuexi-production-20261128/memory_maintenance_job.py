@@ -8,13 +8,17 @@ import context_store
 from auto_memory_job import fingerprint
 from l32_transfer import maintenance_corpus as corpus
 from model_roles import available
-from memory_maintenance_plan import plan, l2_reference
+from memory_maintenance_plan import plan, l2_reference, l31_reference
 
 QUESTION = "[YUEXI_L3_MAINTENANCE_V1]"
+PREVIEW_QUESTION = "[YUEXI_L3_MAINTENANCE_PREVIEW_V1]"
 KIND = "maintenance_plan"
 
 
 def submit(queue, owner, envelope):
+    if envelope["question"] == PREVIEW_QUESTION:
+        from l4_preview_job import submit as preview_submit
+        return preview_submit(queue, owner, envelope)
     if envelope["question"] != QUESTION or envelope["scope"] != "read":
         raise PermissionError("invalid maintenance task")
     epoch = envelope["grant"]["epoch"]
@@ -50,6 +54,9 @@ def submit(queue, owner, envelope):
 
 
 def run(queue, owner, job_id, attempt, permit, root):
+    if queue.data(job_id).get("maintenance_preview") is True:
+        from l4_preview_job import run as preview_run
+        return preview_run(queue, owner, job_id, attempt, permit, root)
     job = queue.job(owner, job_id)
     data = queue.data(job_id)
     turn_id = data["maintenance_turn"]
@@ -97,8 +104,9 @@ def run(queue, owner, job_id, attempt, permit, root):
             reference = l2_reference(owner, root)
             from task_notebook import reference as notebook_reference
             notes=notebook_reference(queue.db,owner,documents)
+            recent=l31_reference(owner,turn_id=turn_id)
             check_permission()
-        decision = plan(documents, l2=reference, owner=owner, notebook=notes)
+        decision = plan(documents, l2=reference, owner=owner, notebook=notes, l31=recent)
 
         with queue.tx():
             # Persist only a plan under the running job's current grant.

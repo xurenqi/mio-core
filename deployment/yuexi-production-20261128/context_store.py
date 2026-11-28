@@ -3,6 +3,11 @@ import sqlite3,json,hashlib
 from system_clock import now
 from pathlib import Path
 ROOT=Path('/var/lib/mio-yuexi-reme')
+def readonly():
+ d=sqlite3.connect((ROOT/'context.sqlite').resolve().as_uri()+'?mode=ro',uri=True,timeout=1)
+ d.row_factory=sqlite3.Row
+ d.execute('PRAGMA query_only=ON')
+ return d
 def connect():
  d=sqlite3.connect(ROOT/'context.sqlite',timeout=3);d.row_factory=sqlite3.Row
  (ROOT/'context.sqlite').chmod(0o600)
@@ -86,12 +91,12 @@ def archive_turns(owner, conversation, *, before, count_text, max_tokens=8000, g
             "tokens": max_tokens - remaining, "oversized": False}
 
 
-def recent_turns(owner, conversation, limit=5):
+def recent_turns(owner, conversation, limit=5, *, read_only=False):
     """Read whole completed turns from the current generation, regardless of old summaries."""
     if type(limit) is not int or not 1 <= limit <= 5:
         raise ValueError("invalid recent turn limit")
     from contextlib import closing
-    with closing(connect()) as db, db:
+    with closing(readonly() if read_only else connect()) as db, db:
         db.execute("BEGIN")
         state = db.execute(
             "SELECT * FROM sessions WHERE owner=? AND conversation=?", (owner, conversation)
@@ -107,3 +112,68 @@ def recent_turns(owner, conversation, limit=5):
             {"id": row["id"], "user": row["user"], "assistant": row["assistant"]}
             for row in reversed(rows)
         ]
+
+
+def search_archive(owner, request, *, ceiling=None):
+    """Read-only literal/fuzzy keyword lookup over immutable, completed L4 turns."""
+    import re, unicodedata
+    from contextlib import closing
+    from system_clock import stamp
+    if not isinstance(request,dict) or set(request)!={"query","match","mode","offset"}:
+        raise ValueError("invalid_l4_search")
+    query,match,mode,offset=(request[k] for k in ("query","match","mode","offset"))
+    if (not isinstance(query,str) or not 1<=len(query.strip())<=80
+        or match not in ("exact","fuzzy") or mode not in ("time","content","both")
+        or type(offset) is not int or not 0<=offset<=100):
+        raise ValueError("invalid_l4_search")
+    query=query.strip()
+    terms=[query]
+    if match=="fuzzy":
+        words=re.findall(r"[\w]+",query)
+        terms=list(dict.fromkeys(w for w in words if w))
+        # Character bigrams support Chinese partial matching without new dependencies.
+        for w in words:
+            if re.search(r"[\u3400-\u9fff]",w):
+                terms.extend(w[i:i+2] for i in range(len(w)-1))
+        terms=list(dict.fromkeys(terms))[:24] or [query]
+    terms=[t.lower() for t in terms]
+    # SQLite is opened read-only, including its schema. No FTS rebuild or L4 write.
+    path=ROOT/'context.sqlite'
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=2)) as db:
+        db.row_factory=sqlite3.Row
+        db.execute("PRAGMA query_only=ON")
+        import time
+        deadline=time.monotonic()+1.5
+        db.set_progress_handler(lambda: int(time.monotonic()>=deadline),1000)
+        db.execute("BEGIN")
+        if ceiling is None:
+            ceiling=db.execute("SELECT coalesce(max(id),0) FROM turns WHERE owner=? AND assistant IS NOT NULL",(owner,)).fetchone()[0]
+        if type(ceiling) is not int or ceiling<0:raise ValueError("invalid_l4_ceiling")
+        expr=" + ".join("(CASE WHEN instr(lower(user),?)>0 OR instr(lower(assistant),?)>0 THEN 1 ELSE 0 END)" for _ in terms)
+        params=[v for t in terms for v in (t,t)]
+        minimum=1 if match=="exact" else max(1,(len(terms)+2)//3)
+        sql="WITH hits AS (SELECT id,created,user,assistant,("+expr+") AS score FROM turns WHERE owner=? AND id<=? AND assistant IS NOT NULL) SELECT id,created,user,assistant,score,count(*) OVER() AS total FROM hits WHERE score>=? ORDER BY score DESC,id DESC LIMIT 5 OFFSET ?"
+        records=db.execute(sql,(*params,owner,ceiling,minimum,offset)).fetchall()
+        results=[];oversized=0
+        total=records[0]["total"] if records else None
+        if total is None:
+            total=db.execute("WITH hits AS (SELECT ("+expr+") AS score FROM turns WHERE owner=? AND id<=? AND assistant IS NOT NULL) SELECT count(*) FROM hits WHERE score>=?",(*params,owner,ceiling,minimum)).fetchone()[0]
+        for row in records:
+            # Internal ID is a stable read-only evidence locator, not a model-created fact.
+            item={"turn_id":row["id"]}
+            if mode in ("time","both"):item["created_utc"]=stamp(row["created"])
+            if mode in ("content","both"):
+                item.update(user=row["user"],assistant=row["assistant"])
+            if len(json.dumps(results+[item],ensure_ascii=False).encode())>6000:
+                # Do not silently truncate an original quotation or lose pagination.
+                oversized+=1
+                item={"turn_id":row["id"],"content_omitted":"result_budget"}
+                if mode in ("time","both"):item["created_utc"]=stamp(row["created"])
+            if len(json.dumps(results+[item],ensure_ascii=False).encode())>6400:
+                break
+            results.append(item)
+        consumed=len(results)
+        return {"ceiling":ceiling,"query":query,"match":match,"mode":mode,"offset":offset,
+                "total":total,"results":results,"omitted_content":oversized,
+                "next_offset":offset+consumed if consumed and offset+consumed<total and offset+consumed<=100 else None,
+                "page_limit_reached":bool(offset+consumed<total and offset+consumed>100)}

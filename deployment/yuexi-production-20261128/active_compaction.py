@@ -56,7 +56,7 @@ async def tool_schema():
 def run(queue, owner, job_id, attempt, permit, root, core_token):
     from auto_memory_job import corpus
     from auto_memory import settings_revision
-    from memory_maintenance_plan import plan, l2_reference
+    from memory_maintenance_plan import plan, l2_reference, l31_reference
 
     state = queue.data(job_id)
     call = state["pending"]
@@ -92,7 +92,9 @@ def run(queue, owner, job_id, attempt, permit, root, core_token):
             with queue.tx():
                 if not await permitted():return {"status":"expired"}
                 notes=notebook_reference(queue.db,owner,docs)
-            proposal = await asyncio.to_thread(plan, docs, l2=reference, owner=owner, notebook=notes)
+                recent=l31_reference(owner,state["chat"]["conversation"])
+            if not await permitted():return {"status":"expired"}
+            proposal = await asyncio.to_thread(plan, docs, l2=reference, owner=owner, notebook=notes, l31=recent)
         except Exception as exc:
             from memory_maintenance_plan import MaintenancePlanError
             return {"status": "failed", "reason": str(exc) if isinstance(exc, MaintenancePlanError) else type(exc).__name__}

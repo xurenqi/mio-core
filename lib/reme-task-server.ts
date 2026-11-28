@@ -4,6 +4,7 @@ import {callRemeTask,invalidateReme} from './reme-task-client.mjs';
 import {testRemeAuthorization} from './reme-acceptance.mjs';
 import {contextSettings} from './context-settings';
 import {readMemoryLayer} from './memory-layer-server';
+import {CONCURRENCY_QUESTION,l32ConcurrencyAcceptance} from './l32-concurrency-acceptance.mjs';
 const key={type:'string',pattern:'^[A-Za-z0-9_-]{8,80}$'};
 const id={type:'string',pattern:'^[a-f0-9]{32}$'};
 export const REME_TASK_TOOLS=[
@@ -21,6 +22,10 @@ export async function remeTaskTool(request:Request,name:string,args:unknown){
  if(name==='yuexi_context_settings')return contextSettings(owner,(args as {settings?:unknown})?.settings??null);
  if(name==='yuexi_task_acceptance')return testRemeAuthorization({db:b.DB,owner,secret:b.MIO_YUEXI_SECRET,args,enabled:b.MIO_REME_TASKS==='synthetic-v1'});
  if(b.MIO_REME_TASKS==='readonly-v1'&&name==='yuexi_task_submit'&&(args as {scope?:string})?.scope!=='read')return {state:'read_only',answer:null};
+ if(name==='yuexi_task_submit'&&(args as {task?:string})?.task===CONCURRENCY_QUESTION){
+  if(!['readonly-v1','formal-v1'].includes(b.MIO_REME_TASKS||''))return {state:'disabled',answer:null};
+  return l32ConcurrencyAcceptance({db:b.DB,owner,secret:b.MIO_YUEXI_SECRET,args});
+ }
  return callRemeTask({db:b.DB,owner,secret:b.MIO_YUEXI_SECRET,name,args,enabled:['synthetic-v1','readonly-v1','formal-v1'].includes(b.MIO_REME_TASKS||'')});
 }
 export async function notifyRemeGrantChange(owner:string){

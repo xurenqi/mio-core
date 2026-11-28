@@ -43,7 +43,10 @@ def sync(q,owner,jid):
   with agent.connect(DATABASE) as db:
    db.execute("UPDATE tasks SET state=?,answer=?,message=CASE WHEN ?='done' THEN message ELSE NULL END WHERE owner=? AND request_key=? AND state='running'",(status,answer,status,owner,chat['request_key']))
    row=db.execute('SELECT message FROM tasks WHERE owner=? AND request_key=?',(owner,chat['request_key'])).fetchone()
-  if status=='done' and row and row['message'] is not None:store.append(owner,chat['conversation'],chat['request_key'],row['message'],r['answer'])
+  if status=='done' and row and row['message'] is not None:
+   store.append(owner,chat['conversation'],chat['request_key'],row['message'],r['answer'])
+   from l4_host import notify
+   notify(owner)
   if status=='done' and row and row['message'] is not None:
    from sqlite3 import Error as StorageError
    from queue_guard import Denied

@@ -110,8 +110,8 @@ def process(e,core_token,path=None):
      return submit_resume(q,owner,e)
     except PermissionError as error:
      raise Denied('formal change resumption refused') from error
-   from memory_maintenance_job import QUESTION as MAINTENANCE_QUESTION
-   if e['question']==MAINTENANCE_QUESTION:
+   from memory_maintenance_job import QUESTION as MAINTENANCE_QUESTION, PREVIEW_QUESTION
+   if e['question'] in (MAINTENANCE_QUESTION,PREVIEW_QUESTION):
     from memory_maintenance_job import submit as submit_maintenance
     try:
      owner_root(owner)

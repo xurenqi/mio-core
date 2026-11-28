@@ -45,6 +45,7 @@ def complete_model(q,owner,jid,attempt,result):
 def execute(owner,jid,attempt,permit,core_token,path=None,model_caller=None,tools=None,model_reserved=False,worker_limit=LIMIT):
  q=Tasks(path)
  from model_usage import receipts
+ stage_started_at=time.time()
  model_samples=[]
  receipt_context=receipts.set(model_samples)
  usage_stage=None
@@ -222,7 +223,7 @@ def execute(owner,jid,attempt,permit,core_token,path=None,model_caller=None,tool
     with q.tx():
      data=q.data(jid)
      ledger=data.setdefault('model_usage',[])
-     ledger.extend(dict(entry,stage=usage_stage) for entry in model_samples)
+     ledger.extend(dict(entry,stage=usage_stage,stage_started_at=stage_started_at,stage_finished_at=time.time()) for entry in model_samples)
      q.save_data(jid,data)
   except Exception as error:
    print('model usage persistence failed: '+type(error).__name__)
