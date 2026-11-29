@@ -1,3 +1,5 @@
+import { workbenchData } from '../../../lib/yuexi-workbench-data';
+import { renderMemory, saveMemory } from '../../../lib/yuexi-workbench-memory';
 import { env } from 'cloudflare:workers';
 import { actor } from '../../../lib/control-server';
 import { idleCognitionSettings } from '../../../lib/idle-cognition-settings';
@@ -10,11 +12,6 @@ export const dynamic = 'force-dynamic';
 
 const number = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const count = (value: unknown) => number(value) ? Number(value).toLocaleString('zh-CN') : '未报告';
-const layerNames = [
-  ['L0', '核心规则'], ['L1', '身份设定'], ['L2', '长期认知'], ['L3.1', '近期对话'],
-  ['L3.2', '整理状态'], ['L3.3', '自留留言'], ['L4', '完整档案'],
-] as const;
-
 function panel(title: string, body: string, href?: string, label = '查看') {
   return `<article class="panel"><div class="panel-head"><h2>${title}</h2>${href ? `<a class="link" href="${href}">${label}</a>` : ''}</div>${body}</article>`;
 }
@@ -55,6 +52,9 @@ function handoff(result: Awaited<ReturnType<typeof readMemoryLayer>> | null) {
 <div class="meta"><span>修订 <strong>${count(note.revision)}</strong></span><span>创建 <strong>${esc(note.created_utc || '—')}</strong></span><span>更新 <strong>${esc(note.updated_utc || '—')}</strong></span><span>只读</span></div>`;
 }
 
+const usageTime=(seconds:unknown)=>typeof seconds==='number'&&Number.isFinite(seconds)
+  ? esc(new Date(seconds*1000).toLocaleString('zh-CN',{timeZone:'Asia/Singapore',hour12:false}))+' GMT+8' : '时间未记录';
+
 function usageTable(samples: unknown) {
   if (!Array.isArray(samples) || !samples.length) return '<p>该任务没有可显示的模型用量回执。</p>';
   const rows = samples.filter(item => item && typeof item === 'object').map(item => {
@@ -63,16 +63,23 @@ function usageTable(samples: unknown) {
     const cost = typeof item.reported_cost === 'number' && Number.isFinite(item.reported_cost) &&
       item.reported_cost >= 0 && ['CNY', 'USD'].includes(item.cost_currency)
       ? `${item.reported_cost} ${item.cost_currency}` : '未报告';
-    return `<tr><td>${esc(item.model || item.provider || '未知')}</td><td>${count(item.input)}</td><td>${count(item.output)}</td><td>${count(item.cache_hit)}</td><td>${count(item.cache_miss)}</td><td>${rate}</td><td>${cost}</td></tr>`;
+    return `<tr><td>${usageTime(item.stage_started_at)}</td><td>${esc(item.model || item.provider || '未知')}</td><td>${count(item.input)}</td><td>${count(item.output)}</td><td>${count(item.cache_hit)}</td><td>${count(item.cache_miss)}</td><td>${rate}</td><td>${cost}</td></tr>`;
   }).join('');
   return `<div class="tablewrap" tabindex="0" aria-label="模型用量表"><table><thead><tr>
-<th>模型</th><th>输入</th><th>输出</th><th>命中</th><th>未命中</th><th>命中率</th><th>费用</th>
+<th>调用时间</th><th>模型</th><th>输入</th><th>输出</th><th>命中</th><th>未命中</th><th>命中率</th><th>费用</th>
 </tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-const usageForm = (task = '') => `<form method="get" action="/yuexi/memory"><input type="hidden" name="view" value="usage">
-<label>任务编号<input name="task" value="${esc(task.slice(0, 32))}" required maxlength="32" pattern="[a-f0-9]{32}"></label>
-<button>查询用量</button></form>`;
+function usageSummary(result:any) {
+  if (result?.state!=='done') return stateMessage(result);
+  const t=result.totals;
+  if (!t) return '<p><a href="?view=usage">返回最新记录查看统计</a></p>';
+  const all=t.hit+t.miss;
+  return `<div class="big">${count(t.calls)} <span>次调用</span></div><div class="stats">
+<div><strong>${count(t.input)}</strong><small>已记录输入</small></div>
+<div><strong>${count(t.output)}</strong><small>已记录输出</small></div>
+<div><strong>${all>0?(100*t.hit/all).toFixed(1)+'%':'未报告'}</strong><small>缓存命中</small></div></div>`;
+}
 
 function settings() {
   const row = (href: string, title: string, subtitle: string) =>
@@ -95,24 +102,19 @@ export async function GET(request: Request) {
 
   if (tab === 'settings') return workbenchPage(tab, settings());
   if (tab === 'usage') {
-    const valid = /^[a-f0-9]{32}$/.test(task);
-    const receipt = valid ? await observe(remeTaskTool(request, 'yuexi_task_status', { task_id: task })) : null;
-    const body = !task ? '<p>输入已有任务编号以查看供应商返回的实际用量。</p>' :
-      !valid ? '<p>请输入有效的任务编号。</p>' :
-      receipt?.task_id ? usageTable(receipt.model_usage) : stateMessage(receipt);
-    const sample = Array.isArray(receipt?.model_usage) ? receipt.model_usage.at(-1) : null;
-    const hitRate = sample?.cache_hit_rate;
-    const cache = typeof hitRate === 'number' && hitRate >= 0 && hitRate <= 1
-      ? `<div class="big">${(100 * hitRate).toFixed(1)} <span>% 命中</span></div>
-<meter min="0" max="1" value="${hitRate}" aria-label="模型缓存命中率"></meter>` : '<p>缓存命中率未报告。</p>';
-    const metrics = sample ? `<div class="grid">
-${panel('末次调用缓存', cache + `<div class="stats"><div><strong>${count(sample.cache_hit)}</strong><small>命中</small></div>
-<div><strong>${count(sample.cache_miss)}</strong><small>未命中</small></div></div>`)}
-${panel('末次调用用量', `<div class="big">${count(sample.input)} <span>输入 tokens</span></div>
-<p class="metric-label">${esc(sample.model || sample.provider || '未知模型')} · 输出 ${count(sample.output)} tokens</p>`)}
-</div>` : '';
-    return workbenchPage(tab, metrics + `<div class="${sample ? 'wide' : ''}">${panel('任务用量回执', usageForm(task) + body)}</div>`,
-      responseStatus(receipt));
+    const before=Number(query.get('before'))||null;
+    const archive=await observe(workbenchData(owner,{layer:'usage',action:'browse',before}));
+    const old=/^[a-f0-9]{32}$/.test(task)?await observe(remeTaskTool(request,'yuexi_task_status',{task_id:task})):null;
+    const rows=archive?.state==='done'&&Array.isArray(archive.items)?archive.items.map((row:any)=>
+      `<details class="record"><summary>${esc(row.samples?.at(-1)?.model||row.samples?.at(-1)?.provider||'模型')} ·
+${usageTime(row.samples?.at(-1)?.stage_started_at)} · ${count(row.total_samples)} 次 · ${esc(row.state)}</summary>
+${usageTable(row.samples)}</details>`).join(''):'';
+    const next=archive?.next_before;
+    const history=archive?.state==='done'?(rows||'<p>暂无调用回执。</p>')+
+      (next?`<p><a class="link" href="?view=usage&amp;before=${next}">较早记录</a></p>`:''):stateMessage(archive);
+    return workbenchPage(tab,panel('累计用量',usageSummary(archive))+
+      `<div class="wide">${panel('调用历史',history)}</div>${task?panel('指定任务回执',old?.task_id?usageTable(old.model_usage):stateMessage(old)):''}`,
+      responseStatus(archive));
   }
 
   if (tab === 'activity') {
@@ -135,39 +137,43 @@ ${panel('提醒回执', reminderBody, '/yuexi/reminders', '全部回执')}</div>
   }
 
   if (tab === 'memory') {
-    const selected = layerNames.find(([name]) => name === query.get('layer'))?.[0];
-    const conversation = query.get('conversation') ?? '';
-    const history = selected === 'L3.1' || selected === 'L4';
-    const before = selected === 'L4' && query.has('before') ? Number(query.get('before')) : undefined;
-    const target = navigation('memory');
-    const result = selected && (!history || conversation)
-      ? await observe(readMemoryLayer(owner, history ? { layer: selected, conversation, before } : { layer: selected })) : null;
-    const rows = layerNames.map(([id, title]) =>
-      `<div class="layer"><span class="layer-id">${id}</span><strong>${title}</strong><a class="link" href="${target}&amp;layer=${id}#layer-detail">查看</a></div>`).join('');
-    const historyForm = history ? `<form action="/yuexi/memory" method="get">
-<input type="hidden" name="view" value="memory"><input type="hidden" name="layer" value="${selected}">
-<label>会话编号<input name="conversation" value="${esc(conversation.slice(0, 80))}" pattern="[A-Za-z0-9_\\-]{8,80}" required maxlength="80"></label>
-<button>读取</button></form>` : '';
-    const data = result?.state === 'done' ? result.data : null;
-    const detail = selected === 'L3.2' ? maintenance(result) : selected === 'L3.3' ? handoff(result) :
-      data ? history ? (Array.isArray(data.turns) && data.turns.length ? data.turns.map((turn: Record<string, unknown>) =>
-        `<details class="line-row"><summary>${esc(turn.time ?? turn.created_utc ?? turn.created ?? turn.id ?? '历史记录')}</summary>
-<pre>${esc([turn.user, turn.assistant, turn.note].filter(value => typeof value === 'string' && value).join('\n\n'))}</pre></details>`
-      ).join('') : '<p>暂无记录。</p>') : `<pre>${esc(data.text)}</pre>` :
-        history && !conversation ? '<p>输入会话编号后读取。</p>' : stateMessage(result);
-    const next = data?.next_before;
-    const pager = selected === 'L4' && number(next) && next > 0
-      ? `<p><a class="link" href="${target}&amp;layer=L4&amp;conversation=${encodeURIComponent(conversation)}&amp;before=${next}#layer-detail">较早记录</a></p>` : '';
-    return workbenchPage(tab, `<article class="panel layers">${rows}</article>${selected ?
-      `<div class="wide" id="layer-detail">${panel(selected + ' · ' + layerNames.find(([id]) => id === selected)![1], historyForm + detail + pager)}</div>` : ''}`, responseStatus(result));
+    return workbenchPage(tab,await renderMemory(owner,query,async()=>handoff(
+      await observe(readMemoryLayer(owner,{layer:'L3.3'})))));
   }
 
-  const [memory, note] = await Promise.all([
-    observe(readMemoryLayer(owner, { layer: 'L3.2' })),
-    observe(readMemoryLayer(owner, { layer: 'L3.3' })),
+  const bindings=env as typeof env & {MIO_YUEXI_SECRET?:string};
+  const [memory,note,usage,idle,reminders]=await Promise.all([
+    observe(readMemoryLayer(owner,{layer:'L3.2'})),observe(readMemoryLayer(owner,{layer:'L3.3'})),
+    observe(workbenchData(owner,{layer:'usage',action:'browse',before:null})),
+    observe(idleCognitionSettings(owner)),
+    bindings.MIO_YUEXI_SECRET?observe(scheduleEvents({db:bindings.DB,owner,secret:bindings.MIO_YUEXI_SECRET})):null,
   ]);
-  return workbenchPage(tab, `<div class="grid">${panel('记忆整理', maintenance(memory), navigation('memory'), '查看分层')}
-${panel('缓存与用量', usageForm() + '<p>按任务查看输入、输出、缓存命中与供应商费用。</p>')}</div>
-<div class="sections">${panel('留给下一次的自己', handoff(note), navigation('memory') + '&amp;layer=L3.3#layer-detail', 'L3.3')}
-${panel('自主活动', '<div class="line-row"><a href="/yuexi/idle">空闲自主思考</a></div><div class="line-row"><a href="/yuexi/reminders">提醒回执</a></div>', navigation('activity'), '查看活动')}</div>`, responseStatus(memory, note));
+  const latest=reminders?.state==='done'&&Array.isArray(reminders.items)?reminders.items[0]:null;
+  const activity=`<div class="line-row"><a href="/yuexi/idle">空闲自主思考</a><span>${idle?.state==='done'?(idle.settings.enabled?'已开启':'已关闭'):'暂不可读'}</span></div>
+<div class="line-row"><a href="/yuexi/reminders">提醒回执</a><span>${latest?esc(latest.subject):reminders?.state==='done'?'暂无':'暂不可读'}</span></div>`;
+  return workbenchPage(tab,`<div class="grid">${panel('记忆整理',maintenance(memory),navigation('memory'),'查看分层')}
+${panel('缓存与用量',usageSummary(usage),navigation('usage'),'调用历史')}</div>
+<div class="sections">${panel('留给下一次的自己',handoff(note),navigation('memory')+'&amp;layer=L3.3','L3.3')}
+${panel('自主活动',activity,navigation('activity'),'查看活动')}</div>`,responseStatus(memory,note,usage));
+}
+
+export async function POST(request:Request) {
+  if (request.headers.get('origin')!=='https://mio-core-control.xuren-qib.chatgpt.site') return new Response(null,{status:403});
+  if (request.headers.get('content-type')?.split(';')[0]!=='application/x-www-form-urlencoded') return new Response(null,{status:415});
+  let owner:string;
+  try { owner=await actor(request); } catch { return new Response(null,{status:403}); }
+  const reader=request.body?.getReader();
+  if(!reader) return new Response(null,{status:400});
+  let bytes=0, body='';
+  const decoder=new TextDecoder();
+  for(;;) {
+    const part=await reader.read();
+    if(part.done) break;
+    bytes+=part.value.length;
+    if(bytes>28000) { await reader.cancel(); return new Response(null,{status:413}); }
+    body+=decoder.decode(part.value,{stream:true});
+  }
+  body+=decoder.decode();
+  const location=await saveMemory(owner,new URLSearchParams(body));
+  return new Response(null,{status:303,headers:{location,'cache-control':'private, no-store'}});
 }

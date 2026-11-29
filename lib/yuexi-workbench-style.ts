@@ -186,6 +186,24 @@ body{font-size:16px}
 .panel form label{width:100%}
 .panel input{width:100%}
 }
+
+.memory-fold{margin-bottom:12px;padding:0}.memory-fold h2{margin:0}
+.memory-fold h2 a{display:grid;grid-template-columns:56px 1fr auto;gap:12px;align-items:center;min-height:57px;padding:12px 18px;color:var(--ink);text-decoration:none}
+.memory-fold.open h2 a{background:#f7f7fb;border-radius:16px 16px 0 0}
+.fold-body{padding:16px 18px}.actions,.documents{display:flex;flex-wrap:wrap;gap:14px}.documents{list-style:none;padding:0}
+.panel select,.panel textarea{font:inherit;max-width:100%;min-height:44px;border:1px solid #c9cddd;border-radius:8px;padding:8px 12px}
+.panel textarea{min-height:180px;resize:vertical;box-sizing:border-box;width:100%}.panel form.editor{display:grid;align-items:start}.panel .editor button{justify-self:start}
+.record{padding:12px 0;border-top:1px solid var(--line)}.record summary{min-height:44px;display:list-item;overflow-wrap:anywhere}
+@media(max-width:760px){.panel select,.panel textarea{width:100%}}
+
+.memory-fold{margin-bottom:12px;padding:0}.memory-fold h2{margin:0}
+.memory-fold h2 a{display:grid;grid-template-columns:56px 1fr auto;gap:12px;align-items:center;min-height:57px;padding:12px 18px;color:var(--ink);text-decoration:none}
+.memory-fold.open h2 a{background:#f7f7fb;border-radius:16px 16px 0 0}
+.fold-body{padding:16px 18px}.actions,.documents{display:flex;flex-wrap:wrap;gap:14px}.documents{list-style:none;padding:0}
+.panel select,.panel textarea{font:inherit;max-width:100%;min-height:44px;border:1px solid #c9cddd;border-radius:8px;padding:8px 12px}
+.panel textarea{min-height:180px;resize:vertical;box-sizing:border-box;width:100%}.panel form.editor{display:grid;align-items:start}.panel .editor button{justify-self:start}
+.record{padding:12px 0;border-top:1px solid var(--line)}.record summary{min-height:44px;display:list-item;overflow-wrap:anywhere}
+@media(max-width:760px){.panel select,.panel textarea{width:100%}}
 `;
 const icons = `<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true"><defs><symbol id="icon-moon" viewBox="0 0 24 24"><path d="M17.6 16.9A8.8 8.8 0 0 1 8.1 4.1 8.8 8.8 0 1 0 20 15.8c-.8.5-1.6.9-2.4 1.1Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M18 3v6M15 6h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol><symbol id="icon-home" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol><symbol id="icon-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></symbol><symbol id="icon-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol><symbol id="icon-chart" viewBox="0 0 24 24"><path d="M4 4v16h16M8 16v-4M13 16V7M18 16v-7"/></symbol><symbol id="icon-settings" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="#f9fafc"/><circle cx="15" cy="12" r="2" fill="#f9fafc"/><circle cx="11" cy="18" r="2" fill="#f9fafc"/></symbol><symbol id="icon-note" viewBox="0 0 24 24"><path d="M5 3h14v13l-5 5H5V3Z M14 21v-5h5M8 8h8M8 12h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol></defs></svg>`;
 
