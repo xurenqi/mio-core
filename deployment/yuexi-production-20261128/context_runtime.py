@@ -14,7 +14,7 @@ def instructions():
     return prompt("ds_l0") + "\n\n[L1]\n" + prompt("ds_l1")
 
 
-def initialize(state, owner, conversation, current):
+def initialize(state, owner, conversation, current, epoch=None):
     snapshot, messages = cognition_context.messages(
         owner, owner_root(owner), conversation, current, state["chat"].get("write_allowed", False),
     )
@@ -25,6 +25,9 @@ def initialize(state, owner, conversation, current):
         "recent_turns": 5,
     }
     state["messages"] = messages
+    if epoch is not None:
+        from l32_citations import inject_context
+        state["context"]["l32"] = inject_context(state, owner_root(owner), owner, epoch)
     state["kind"] = "model"
 
 
@@ -33,7 +36,7 @@ def compress_action(queue, owner, job_id, attempt, permit, core_token):
     def effect():
         state = queue.data(job_id)
         chat = state["chat"]
-        initialize(state, owner, chat["conversation"], chat["message"])
+        initialize(state, owner, chat["conversation"], chat["message"], queue.job(owner, job_id)["epoch"])
         queue.save_data(job_id, state)
         return {"context": "raw_window", "summary_calls": 0}
 

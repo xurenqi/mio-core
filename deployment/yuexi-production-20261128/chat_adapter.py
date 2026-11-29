@@ -31,7 +31,7 @@ def initialize(q,owner,jid,question):
   else:q.db.execute("UPDATE jobs SET state='uncertain' WHERE id=?",(jid,))
  else:
   store.append(owner,args['conversation_id'],args['request_key'],args['message'],None)
-  context.initialize(state,owner,args['conversation_id'],args['message'])
+  context.initialize(state,owner,args['conversation_id'],args['message'],q.job(owner,jid)['epoch'])
  q.save_data(jid,state)
 def sync(q,owner,jid):
  r=q.report(owner,jid);s=q.data(jid);chat=s.get('chat')

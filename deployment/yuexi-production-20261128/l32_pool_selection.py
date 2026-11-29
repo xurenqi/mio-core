@@ -30,15 +30,20 @@ def validate_output(items,rows,*,settings=None,forgotten_sources=(),allow_partia
 
 
 def addressed_pool(documents,rows,items,forgotten_sources):
-    """Preserve entire files for omitted rows, and close over cross-file merges."""
+    """Select touched files; carry omitted compacted lines verbatim into the anchor."""
     from l4_preview_recency import entries
     row_docs={}
+    original_lines={}
     cursor=0
     for name,text in documents.items():
-        for _ in range(len(entries(text) or [None])):
+        parsed=entries(text)
+        for entry in parsed or [None]:
             if cursor>=len(rows) or rows[cursor]["id"]!="s"+str(cursor+1):
                 raise ValueError("pool_row_mapping_changed")
-            row_docs[rows[cursor]["id"]]=name
+            sid=rows[cursor]["id"]
+            row_docs[sid]=name
+            if entry is not None:
+                original_lines[sid]=entry[2]
             cursor+=1
     if cursor!=len(rows):
         raise ValueError("pool_row_mapping_changed")
@@ -46,15 +51,23 @@ def addressed_pool(documents,rows,items,forgotten_sources):
     addressed=covered|set(forgotten_sources)
     if not addressed<=set(row_docs):
         raise ValueError("invalid_recency_sources")
-    held={name for sid,name in row_docs.items() if sid not in addressed}
-    groups=[{row_docs[s] for s in i["sources"]} for i in items]
-    while True:
-        expanded=held|set().union(*(g for g in groups if g&held))
-        if expanded==held:break
-        held=expanded
-    chosen={n:t for n,t in documents.items() if n not in held}
-    selected_items=[i for i,g in zip(items,groups) if g<=set(chosen)]
-    # A forget-only plan has no anchor content; leave those files unchanged.
-    if not chosen or not selected_items:
-        return {},[],len(documents),[]
-    return chosen,selected_items,len(held),[s for s in forgotten_sources if row_docs[s] in chosen]
+    touched={row_docs[sid] for sid in addressed}
+    chosen={n:t for n,t in documents.items() if n in touched}
+    retained=[line for sid,line in original_lines.items()
+              if row_docs[sid] in touched and sid not in addressed]
+    # A raw/legacy record is a single logical source; an omitted one cannot
+    # be in a touched file. Never silently discard an unmappable record.
+    if any(name in touched and sid not in addressed and sid not in original_lines
+           for sid,name in row_docs.items()):
+        raise ValueError("pool_row_mapping_changed")
+    # Existing guarded pool contract requires a nonempty updated anchor.
+    # For forget-only, reuse an untouched compacted file if necessary.
+    if chosen and not items and not retained and len(chosen)<18:
+        for name,text in documents.items():
+            if name not in chosen and entries(text):
+                chosen[name]=text
+                retained=[line for sid,line in original_lines.items() if row_docs[sid]==name]
+                break
+    if not chosen or (not items and not retained):
+        return {},[],len(documents),[],[]
+    return chosen,items,len(documents)-len(chosen),list(forgotten_sources),retained

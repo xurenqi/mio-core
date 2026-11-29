@@ -20,7 +20,7 @@ def requested(state):
     message = (state.get("chat") or {}).get("message", "")
     return bool(
         not re.search(r"L3\.1|旧上下文|历史上下文|旧对话", message, re.I)
-        and re.search(r"^(?:请|帮我|现在|主动)?(?:立即)?(?:压缩|整理)|请.{0,12}(?:压缩|整理)|^(?:please )?(?:compact|consolidate)\b", message.strip(), re.I)
+        and re.search(r"^(?:月汐|月)[，,、：:\s]*?(?:请|帮我|现在|主动|试试)?(?:立即)?(?:压缩|整理|清理)|^(?:请|帮我|现在|主动)?(?:立即)?(?:压缩|整理)|请.{0,12}(?:压缩|整理)|^(?:please )?(?:compact|consolidate)\b", message.strip(), re.I)
         and not re.search(r"不要|别|无需|不必|引用|示例|do not|don't|never|example", message, re.I)
     )
 
@@ -73,12 +73,13 @@ def run(queue, owner, job_id, attempt, permit, root, core_token):
     return queue.commit(owner, job_id, attempt, permit, stage)
 
 
-def finish(state, status, reason=None):
+def finish(state, status, reason=None, metrics=None):
     """Pair the original chat tool call and resume chat without committing memory."""
     call = state["pending"]
     state["messages"].append({"role": "tool", "tool_call_id": call["id"],
         "content": json.dumps({"status": status, "layer": "L3.2",
-                                **({"reason": reason} if reason else {})})})
+                                **({"reason": reason} if reason else {}),
+                                **(metrics or {})})})
     state["calls"].append(NAME)
     state.pop("pending", None)
     state.pop("maintenance_active", None)

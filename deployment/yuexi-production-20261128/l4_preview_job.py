@@ -86,7 +86,17 @@ def run(queue, owner, job_id, attempt, permit, root):
         lookup.clear(data)
         if active:
             from active_compaction import finish as finish_active
-            finish_active(data, outcome, data.get("maintenance_error"))
+            from memory_layers import measure_episodic
+            current_tokens=measure_episodic(root)
+            metrics={"tokens_current":current_tokens,"formal_committed":False,
+                     "phase":"planning","task_id":job_id}
+            metrics.update(data.get("maintenance_result_metrics",{}))
+            metrics["tokens_current"]=current_tokens
+            if outcome=="kept" and not data.get("maintenance_error"):
+                data["maintenance_error"]="model_keep"
+            if outcome=="pending_review" and not data.get("maintenance_error"):
+                data["maintenance_error"]="no_reviewable_batch"
+            finish_active(data, outcome, data.get("maintenance_error"), metrics)
         else:
             data["kind"] = "complete"
             data["answer"] = outcome
@@ -194,6 +204,16 @@ def run(queue, owner, job_id, attempt, permit, root):
                 data["context"]["summary_calls"] += 1
                 if decision.get("reason"):
                     data["maintenance_error"] = decision["reason"]
+                from context_model import count_text
+                from memory_layers import measure_episodic
+                actual=measure_episodic(root)
+                chosen_names=decision.get("pool_sources",[])
+                chosen_tokens=sum(count_text(documents[n]) for n in chosen_names)
+                data["maintenance_result_metrics"]={
+                    "tokens_before":actual,"batch_documents":len(documents),
+                    "selected_documents":len(chosen_names),
+                    "tokens_estimated_after":actual-chosen_tokens+count_text(decision["content"])
+                        if outcome=="proposed" else actual}
                 if outcome == "proposed":
                     from memory_change_job import stage_organizer
                     from l32_pool_selection import selected
