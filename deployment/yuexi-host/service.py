@@ -76,4 +76,7 @@ if int(os.environ.get("LISTEN_FDS","0")) != 1:
 with Server("/run/mio-yuexi.sock",Handler,bind_and_activate=False) as server:
     server.socket.close()
     server.socket=socket.socket(fileno=3)
+    if os.environ.get("MIO_YUEXI_DELEGATED_TASKS") == "1":
+        from delegated_scheduler import start as start_delegated_scheduler
+        start_delegated_scheduler(credential)
     server.serve_forever()

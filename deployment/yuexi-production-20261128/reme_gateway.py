@@ -1,5 +1,5 @@
 """Purpose-signed task control on the existing private Yuexi transport."""
-import hashlib,hmac,json,re,time,math
+import hashlib,hmac,json,re,time,math,os
 from pathlib import Path
 import agent
 from pilot_v2_handler import handle as previous_handle
@@ -10,6 +10,8 @@ from queue_guard import Denied
 
 PROTOCOL='yuexi-reme-task-v1'
 PHASES={'submit':{'request_key','question','scope'},'status':{'task_id'},
+ 'delegate_owner':{'owner_expires'},
+ 'delegate_auto':{'request_key','question','scope','task_expires'},
  'prepare':{'task_id','request_key','nonce'},'commit':{'task_id','request_key','preparation_id','digest','permit'},
  'cancel':{'task_id','request_key'},'invalidate':set(),'auto_memory_settings':{'settings'},'idle_cognition_settings':{'settings'},'cognition_admin':{'admin_request'},'memory_layer_read':{'layer_request'},'model_role_settings':{'role_request'},'context_settings':{'settings'}}
 
@@ -32,6 +34,14 @@ def verify(raw,signature,secret,clock=time.time):
  for field in ('task_id','preparation_id','nonce'):
   if field in e and (not isinstance(e[field],str) or not re.fullmatch('[a-f0-9]{32}',e[field])):raise Denied('identifier')
  if 'request_key' in e and (not isinstance(e['request_key'],str) or not re.fullmatch('[A-Za-z0-9_-]{8,80}',e['request_key'])):raise Denied('request')
+ if phase=='delegate_owner':
+  end=e['owner_expires']
+  if end is not None and (type(end) not in (int,float) or not math.isfinite(end) or end<=now):
+   raise Denied('invalid authorization expiry')
+ if phase=='delegate_auto':
+  end=e['task_expires']
+  if type(end) not in (int,float) or not math.isfinite(end) or not now<end<=e['timestamp']+300:
+   raise Denied('invalid task window')
  return e
 
 
@@ -40,7 +50,7 @@ def process(e,core_token,path=None):
  if FLAG.read_text().strip() in ('formal-readonly','formal-write'):
   c=json.loads((FLAG.parent/'resident-owner.json').read_text())
   if owner!=c['owner']:q.db.close();raise Denied('owner unavailable')
-  if FLAG.read_text().strip()=='formal-readonly' and phase=='submit' and e['scope']!='read':q.db.close();raise Denied('read only')
+  if FLAG.read_text().strip()=='formal-readonly' and phase in ('submit','delegate_auto') and e['scope']!='read':q.db.close();raise Denied('read only')
  try:
   q.synchronize(owner,e['grant'])
   if phase=='invalidate':return dict(state='cancelled',epoch=e['grant']['epoch'])
@@ -95,6 +105,42 @@ def process(e,core_token,path=None):
   if phase=='context_settings':
    from context_model import public_settings,save_settings
    return dict(state='done',settings=public_settings() if e['settings'] is None else save_settings(e['settings']))
+  if phase=='delegate_owner':
+   if os.environ.get('MIO_YUEXI_DELEGATED_TASKS')!='1' or FLAG.read_text().strip()!='formal-write':
+    raise Denied('delegation unavailable')
+   with q.tx():
+    epoch=e['grant']['epoch']
+    q.auth(owner,'write',epoch)
+    end=math.inf if e['owner_expires'] is None else e['owner_expires']
+    # Same-epoch retries keep the original admission boundary.
+    q.db.execute("""INSERT INTO delegated_owners VALUES (?,?,?,(SELECT coalesce(max(rowid),0) FROM jobs))
+                    ON CONFLICT(owner) DO UPDATE SET expires=excluded.expires""",(owner,epoch,end))
+    q.db.execute("UPDATE grants SET expires=? WHERE owner=? AND epoch=?",(end,owner,epoch))
+   return dict(state='done',epoch=epoch)
+  if phase=='delegate_auto':
+   if os.environ.get('MIO_YUEXI_DELEGATED_TASKS')!='1':raise Denied('delegation disabled')
+   from auto_memory_job import JOB_PREFIX, submit
+   if e['scope']!='write' or not e['question'].startswith(JOB_PREFIX):
+    raise Denied('automatic task required')
+   source=e['question'].removeprefix(JOB_PREFIX)
+   if e['request_key']!='auto-memory-v2-'+source:
+    raise Denied('invalid delegation binding')
+   owner_root(owner)
+   with q.tx():
+    if q.one("SELECT 1 FROM task_data WHERE json_extract(state_json,'$.source_job')=? "
+             "AND job NOT IN (SELECT id FROM jobs WHERE owner=? AND request=?)",
+             source,owner,e['request_key']):
+     raise Denied('source already dispatched')
+   report=submit(q,owner,e)
+   if report.get('state')=='queued':
+    with q.tx():
+     q.auth(owner,'write',e['grant']['epoch'])
+     job=q.job(owner,report['task_id'])
+     if job['epoch']!=e['grant']['epoch'] or job['step']!=0 or job['state']!='queued':
+      return report
+     q.db.execute('INSERT OR IGNORE INTO delegated_tasks VALUES (?,?)',(job['id'],e['task_expires']))
+     q.db.execute('UPDATE grants SET expires=max(expires,?) WHERE owner=?',(e['task_expires'],owner))
+   return report
   if phase=='submit':
    from schedule_trigger import QUESTION as SCHEDULE_TICK,EVENTS as SCHEDULE_EVENTS,submit as schedule_submit
    if e['question'] in (SCHEDULE_TICK,SCHEDULE_EVENTS):
@@ -138,6 +184,8 @@ def process(e,core_token,path=None):
   if r['epoch']!=e['grant']['epoch']:raise Denied('task grant changed')
   if phase=='cancel':
    with q.tx():q.db.execute("UPDATE jobs SET state='cancelled',attempt=NULL WHERE owner=? AND id=? AND state IN ('queued','running')",(owner,r['id']))
+   return chat_report(q,owner,r['id'])
+  if phase in ('prepare','commit') and q.one('SELECT job FROM delegated_tasks WHERE job=?',r['id']):
    return chat_report(q,owner,r['id'])
   if phase=='prepare':return q.prepare(owner,r['id'],e['request_key'],e['nonce'])
   p=e['permit']

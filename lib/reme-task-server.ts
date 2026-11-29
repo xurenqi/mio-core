@@ -30,5 +30,5 @@ export async function remeTaskTool(request:Request,name:string,args:unknown){
 }
 export async function notifyRemeGrantChange(owner:string){
  const b=env as typeof env & {MIO_YUEXI_SECRET?:string};
- if(b.MIO_YUEXI_SECRET)await invalidateReme({db:b.DB,owner,secret:b.MIO_YUEXI_SECRET});
+ if(b.MIO_YUEXI_SECRET)await invalidateReme({db:b.DB,owner,secret:b.MIO_YUEXI_SECRET,delegate:(b as typeof b & {MIO_YUEXI_DELEGATED_TASKS?:string}).MIO_YUEXI_DELEGATED_TASKS==='1'});
 }

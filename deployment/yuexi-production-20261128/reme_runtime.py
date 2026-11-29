@@ -10,7 +10,9 @@ FLAG=Path('/opt/mio-yuexi/reme/enabled')
 class Tasks(Queue):
  def __init__(self,path=None,clock=time.time):
   super().__init__(str(path or ROOT/'tasks.sqlite'),clock)
-  self.db.executescript('''CREATE TABLE IF NOT EXISTS task_data(job TEXT PRIMARY KEY,state_json TEXT NOT NULL);
+  self.db.executescript('''CREATE TABLE IF NOT EXISTS delegated_owners(owner TEXT PRIMARY KEY,epoch INT NOT NULL,expires REAL NOT NULL,start_row INT NOT NULL);
+   CREATE TABLE IF NOT EXISTS delegated_tasks(job TEXT PRIMARY KEY, expires REAL NOT NULL);
+   CREATE TABLE IF NOT EXISTS task_data(job TEXT PRIMARY KEY,state_json TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS preparations(id TEXT PRIMARY KEY,owner TEXT,request TEXT,job TEXT,epoch INT,step INT,digest TEXT,nonce TEXT,expires REAL,used INT DEFAULT 0,UNIQUE(owner,request));
    CREATE TRIGGER IF NOT EXISTS task_clear_maintenance_l4 AFTER UPDATE OF state ON jobs
    WHEN NEW.state IN ('done','failed','cancelled','uncertain')
@@ -25,8 +27,11 @@ class Tasks(Queue):
    if old and epoch<old['epoch']:raise Denied('stale grant')
    if old and epoch==old['epoch'] and not old['active'] and g['active']:raise Denied('revoked epoch')
    if old and epoch>old['epoch'] or not g['active']:
+    self.db.execute('DELETE FROM delegated_owners WHERE owner=?',(owner,))
     self.db.execute("UPDATE jobs SET state='cancelled' WHERE owner=? AND state IN ('queued','running')",(owner,))
    expires=g['expires'] if g['active'] else 0
+   if old and old['epoch']==epoch and old['active'] and g['active']:
+    expires=max(expires,old['expires'])
    self.db.execute('INSERT OR REPLACE INTO grants VALUES(?,?,?,?,?)',(owner,epoch,expires,int(g['active']),'write'))
 
  def job(self,owner,jid):
