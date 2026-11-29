@@ -7,7 +7,7 @@ export async function readMemoryLayer(owner: string, args: unknown) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) throw Error('invalid_arguments');
   const input = args as Record<string, unknown>;
   const layer = input.layer;
-  if (typeof layer !== 'string' || !['L0', 'L1', 'L2', 'L3.1', 'L3.2', 'L4'].includes(layer)) {
+  if (typeof layer !== 'string' || !['L0', 'L1', 'L2', 'L3.1', 'L3.2', 'L3.3', 'L4'].includes(layer)) {
     throw Error('invalid_arguments');
   }
   const history = layer === 'L3.1' || layer === 'L4';
