@@ -11,9 +11,9 @@ async function fixture(){
  for(const n of ['0006_yuexi_grants','0007_yuexi_authorization','0008_yuexi_dispatch','0010_reme_tasks','0011_reme_chat','0013_yuexi_chat_recovery'])sql.exec(readFileSync('drizzle/'+n+'.sql','utf8'));
  const db={prepare(q){return {bind(...v){return {async first(){return sql.prepare(q).get(...v)},async run(){return sql.prepare(q).run(...v)}}}}}};
  await setYuexiGrant(db,owner,{action:'authorize',limited:false,minutes:480},1000);
- const f={sql,db,now:1001,commits:0,phases:[],afterPrepare:async()=>{},state:'queued'};
+ const f={sql,db,now:1001,commits:0,phases:[],afterPrepare:async()=>{},state:'queued',taskId:'b'.repeat(32)};
  f.fetcher=async(url,o)=>{
-  const e=JSON.parse(o.body);f.phases.push(e.phase);if(e.phase==='submit'){f.scope=e.scope;}let r={protocol:e.protocol,owner,phase:e.phase,state:f.state,task_id:'b'.repeat(32),scope:f.scope||'read',step:0,calls:[],model_attempts:f.commits,answer:f.state==='done'?'你好':null};
+  const e=JSON.parse(o.body);f.phases.push(e.phase);if(e.phase==='submit'){f.scope=e.scope;}let r={protocol:e.protocol,owner,phase:e.phase,state:f.state,task_id:f.taskId,scope:f.scope||'read',step:0,calls:[],model_attempts:f.commits,answer:f.state==='done'?'你好':null};
   if(e.phase==='submit'){
    assert.match(e.question,/^\[REME_CHAT_V1\]/);
    f.submitted=e;
@@ -26,7 +26,10 @@ async function fixture(){
    r.state=f.reconciled;
   }
   if(e.phase==='prepare'){r={...r,state:'prepared',preparation_id:'c'.repeat(32),digest:'d'.repeat(64),expires:f.now+25};await f.afterPrepare();}
-  if(e.phase==='commit'){f.commits++;f.state='done';r.state='running';}
+  if(e.phase==='commit'){
+   if(f.busyOnce){f.busyOnce=false;r.state='busy';}
+   else{f.commits++;f.state='done';r.state='running';}
+  }
   const raw=JSON.stringify(r);return new Response(raw,{headers:{'x-mio-yuexi-response':await sign(secret,'mio-yuexi-reply-v1\n'+o.headers['x-mio-yuexi-nonce']+'\n'+raw)}});
  };
  f.request={operation:'chat',conversation_id:'chat-session-001',request_key:'chat-request-001',message:'你好'};
@@ -88,4 +91,36 @@ test('same conversation waits behind an active runner',async()=>{
  f.now-=26;
  release();
  assert.equal((await first).state,'done');
+});
+
+test('signed capacity busy yields to another conversation and retries with a new phase permit',async()=>{
+ const f=await fixture();
+ f.busyOnce=true;
+ const r=await f.call();
+ assert.equal(r.state,'done');
+ assert.equal(f.commits,1);
+ assert.deepEqual(f.phases,['submit','prepare','commit','status','prepare','commit','status']);
+ const runs=f.sql.prepare('SELECT request_key,receipt_json FROM reme_runs ORDER BY rowid').all();
+ assert.equal(JSON.parse(runs[0].receipt_json).state,'busy');
+ assert.equal(runs[1].request_key,runs[0].request_key+'-b1');
+});
+
+test('a different conversation can dispatch while the first conversation is active',async()=>{
+ const first=await fixture();
+ const other=await fixture();
+ other.taskId='e'.repeat(32);
+ let release,preparing;
+ const entered=new Promise(resolve=>{preparing=resolve;});
+ const gate=new Promise(resolve=>{release=resolve;});
+ first.afterPrepare=async()=>{preparing();await gate;};
+ const active=first.call();
+ await entered;
+ try{
+  const request={...other.request,conversation_id:'chat-session-002',request_key:'chat-request-002'};
+  const result=await other.call({db:first.db,request});
+  assert.equal(result.state,'done');
+  assert.equal(result.task_id,other.taskId);
+  assert.equal(first.commits,0);
+ }finally{release();}
+ assert.equal((await active).state,'done');
 });
