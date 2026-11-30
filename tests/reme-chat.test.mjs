@@ -8,13 +8,23 @@ import {sign} from '../lib/control-protocol.mjs';
 const owner='a'.repeat(64),secret='chat-test-value-000000000000000000000';
 async function fixture(){
  const sql=new DatabaseSync(':memory:');
- for(const n of ['0006_yuexi_grants','0007_yuexi_authorization','0008_yuexi_dispatch','0010_reme_tasks','0011_reme_chat'])sql.exec(readFileSync('drizzle/'+n+'.sql','utf8'));
+ for(const n of ['0006_yuexi_grants','0007_yuexi_authorization','0008_yuexi_dispatch','0010_reme_tasks','0011_reme_chat','0013_yuexi_chat_recovery'])sql.exec(readFileSync('drizzle/'+n+'.sql','utf8'));
  const db={prepare(q){return {bind(...v){return {async first(){return sql.prepare(q).get(...v)},async run(){return sql.prepare(q).run(...v)}}}}}};
  await setYuexiGrant(db,owner,{action:'authorize',limited:false,minutes:480},1000);
  const f={sql,db,now:1001,commits:0,phases:[],afterPrepare:async()=>{},state:'queued'};
  f.fetcher=async(url,o)=>{
   const e=JSON.parse(o.body);f.phases.push(e.phase);if(e.phase==='submit'){f.scope=e.scope;}let r={protocol:e.protocol,owner,phase:e.phase,state:f.state,task_id:'b'.repeat(32),scope:f.scope||'read',step:0,calls:[],model_attempts:f.commits,answer:f.state==='done'?'你好':null};
-  if(e.phase==='submit')assert.match(e.question,/^\[REME_CHAT_V1\]/);
+  if(e.phase==='submit'){
+   assert.match(e.question,/^\[REME_CHAT_V1\]/);
+   f.submitted=e;
+   if(f.loseSubmit){f.loseSubmit=false;throw Error('connection reset');}
+  }
+  if(e.phase==='chat_reconcile'){
+   const {sha}=await import('../lib/control-protocol.mjs');
+   assert.equal(e.request_key,f.submitted.request_key);
+   assert.equal(e.payload_digest,await sha(`[${JSON.stringify(f.submitted.question)}, ${JSON.stringify(f.submitted.scope)}]`));
+   r.state=f.reconciled;
+  }
   if(e.phase==='prepare'){r={...r,state:'prepared',preparation_id:'c'.repeat(32),digest:'d'.repeat(64),expires:f.now+25};await f.afterPrepare();}
   if(e.phase==='commit'){f.commits++;f.state='done';r.state='running';}
   const raw=JSON.stringify(r);return new Response(raw,{headers:{'x-mio-yuexi-response':await sign(secret,'mio-yuexi-reply-v1\n'+o.headers['x-mio-yuexi-nonce']+'\n'+raw)}});
@@ -41,4 +51,41 @@ test('formal write scope needs both enabled mode and an explicit current request
  for(const [message,enabled,expected] of [['请记住这条项目约定：不自动提取普通聊天。',true,'write'],['请记住这条项目约定。',false,'read'],['请解释“请记住”是什么意思。',true,'read'],['普通聊天，不要保存记忆。',true,'read']]){
   const f=await fixture();const r=await f.call({writeEnabled:enabled,request:{...f.request,message}});assert.equal(r.state,'done');assert.equal(f.scope,expected);assert.equal(f.commits,1);
  }
+});
+
+test('lost submission response resumes the same job only after signed unstarted reconciliation',async()=>{
+ const f=await fixture();f.loseSubmit=true;f.reconciled='unstarted';
+ const interrupted=await f.call();
+ assert.equal(interrupted.state,'uncertain');
+ assert.equal(interrupted.phase,'submit');
+ assert.equal(f.commits,0);
+ const original=f.submitted;
+ assert.equal((await f.call()).state,'done');
+ assert.equal(f.submitted.request_key,original.request_key);
+ assert.equal(f.submitted.question,original.question);
+ assert.deepEqual(f.phases,['submit','chat_reconcile','submit','prepare','commit','status']);
+ assert.equal(f.commits,1);
+});
+test('an uncertain reconciliation preserves the original job without a permit',async()=>{
+ const f=await fixture();f.loseSubmit=true;f.reconciled='uncertain';
+ await f.call();
+ assert.equal((await f.call()).error,'execution_unconfirmed');
+ assert.deepEqual(f.phases,['submit','chat_reconcile']);
+ assert.equal(f.commits,0);
+});
+test('same conversation waits behind an active runner',async()=>{
+ const f=await fixture();
+ let release,preparing;
+ const entered=new Promise(resolve=>{preparing=resolve;});
+ const gate=new Promise(resolve=>{release=resolve;});
+ f.afterPrepare=async()=>{preparing();await gate;};
+ const first=f.call();
+ await entered;
+ const secondRequest={...f.request,request_key:'chat-request-002'};
+ const result=await f.call({request:secondRequest,sleep:async()=>{f.now+=26;}});
+ assert.equal(result.state,'queued');
+ assert.deepEqual(f.phases,['submit','prepare']);
+ f.now-=26;
+ release();
+ assert.equal((await first).state,'done');
 });
