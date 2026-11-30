@@ -1,3 +1,4 @@
+import { L1_MAX_LENGTH } from './cognition-admin';
 import { escapeHtml as esc } from './yuexi-workbench-style';
 import { workbenchData } from './yuexi-workbench-data';
 
@@ -127,7 +128,7 @@ async function coreMemory(owner:string,layer:string,query:URLSearchParams) {
   const mode=query.get('mode');
   const reason='<label>修改原因<input name="reason" maxlength="200" required></label>';
   if(mode==='edit') return editForm(layer,'replace',current.revision,
-    `<label>正文<textarea name="content" required maxlength="2300">${esc(current.content)}</textarea></label>${reason}`)+link(layer,'取消');
+    `<label>正文${layer==='L1'?'（最多 '+L1_MAX_LENGTH+' 字符）':''}<textarea name="content" required ${layer==='L1'?'':'maxlength="2300"'}>${esc(current.content)}</textarea></label>${reason}`)+link(layer,'取消');
   if(mode==='history') {
     const history=await workbenchData(owner,{layer,action:'history'});
     if(history.state!=='done') return error(history);

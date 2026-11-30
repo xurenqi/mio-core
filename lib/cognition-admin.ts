@@ -1,6 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { remeExchange } from './reme-transport.mjs';
 
+export const L1_MAX_LENGTH = 1000;
+
 const operations = {
   read: [], history: [], diff: ['entry_id'],
   replace: ['content', 'expected_revision', 'reason'],
@@ -14,6 +16,10 @@ export const cognitionAdminTool = {
   description: '所有者专用。按用户明确指示管理月汐 L0、L1、L2。修改需填写读取到的版本及原因。replace 可创建 L2。rollback 恢复该记录修改前的内容。',
   inputSchema: {
     type: 'object', additionalProperties: false, required: ['layer', 'action'],
+    allOf: [{
+      if: { properties: { layer: { const: 'L1' } }, required: ['layer'] },
+      then: { properties: { content: { maxLength: L1_MAX_LENGTH } } },
+    }],
     properties: {
       layer: { enum: ['L0', 'L1', 'L2'] },
       action: { enum: Object.keys(operations) },
@@ -35,6 +41,10 @@ export async function cognitionAdmin(owner: string, input: unknown) {
   }
   const fields = ['layer', 'action', ...operations[action as keyof typeof operations]];
   if (Object.keys(payload).length !== fields.length || fields.some(field => !Object.hasOwn(payload, field))) {
+    throw Error('invalid_arguments');
+  }
+  if (layer === 'L1' && action === 'replace' &&
+      (typeof payload.content !== 'string' || [...payload.content].length > L1_MAX_LENGTH)) {
     throw Error('invalid_arguments');
   }
   const bindings = env as typeof env & { MIO_YUEXI_SECRET?: string };
