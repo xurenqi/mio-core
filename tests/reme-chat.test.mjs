@@ -14,6 +14,7 @@ async function fixture(){
  const f={sql,db,now:1001,commits:0,phases:[],afterPrepare:async()=>{},state:'queued',taskId:'b'.repeat(32)};
  f.fetcher=async(url,o)=>{
   const e=JSON.parse(o.body);f.phases.push(e.phase);if(e.phase==='submit'){f.scope=e.scope;}let r={protocol:e.protocol,owner,phase:e.phase,state:f.state,task_id:f.taskId,scope:f.scope||'read',step:0,calls:[],model_attempts:f.commits,answer:f.state==='done'?'你好':null};
+  if(f.delegated)r.delegated_chat=true;
   if(e.phase==='submit'){
    assert.match(e.question,/^\[REME_CHAT_V1\]/);
    f.submitted=e;
@@ -123,4 +124,18 @@ test('a different conversation can dispatch while the first conversation is acti
   assert.equal(first.commits,0);
  }finally{release();}
  assert.equal((await active).state,'done');
+});
+
+test('delegated chat keeps its original job after frontend timeout and observes late completion',async()=>{
+ const f=await fixture();f.delegated=true;f.reconciled='uncertain';
+ const waiting=await f.call({sleep:async()=>{f.now+=26;}});
+ assert.equal(waiting.state,'running');assert.equal(waiting.task_id,f.taskId);
+ assert.deepEqual(f.phases,['submit']);
+ const polling=await f.call();
+ assert.equal(polling.state,'running');
+ assert.deepEqual(f.phases,['submit','chat_reconcile','status']);
+ f.state='done';f.reconciled='done';
+ assert.equal((await f.call()).state,'done');
+ assert.equal(f.commits,0);
+ assert.ok(!f.phases.includes('cancel'));
 });

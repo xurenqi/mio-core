@@ -42,7 +42,7 @@ export async function POST(request: Request) {
   if(YUEXI_TOOLS.some(t=>t.name===name)) {
     try {
       const data=await yuexiTool(request,name,args);
-      return reply(id,{isError:data.state!=='done',content:[{type:'text',text:data.answer??data.state}],structuredContent:data});
+      return reply(id,{isError:!['done','running','queued'].includes(data.state),content:[{type:'text',text:data.answer??data.state}],structuredContent:data});
     } catch (error) {
       const reason=error instanceof Error?error.message:'';
       const known=/^(owner_required|invalid_(arguments|operation|conversation|message|signing_configuration)|yuexi_(unavailable|invalid_response|grant_storage|signing_failed|fetch_failed|upstream_http_[1-5][0-9]{2}))$/;
