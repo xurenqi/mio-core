@@ -3,7 +3,7 @@ import { cognitionAdmin } from './cognition-admin';
 import { remeExchange } from './reme-transport.mjs';
 
 export async function workbenchData(owner: string, input: Record<string, unknown>) {
-  if (['L0', 'L1', 'L2'].includes(String(input.layer))) return cognitionAdmin(owner, input);
+  if (['L0', 'L1', 'L2', 'L3.3'].includes(String(input.layer))) return cognitionAdmin(owner, input);
   const bindings = env as typeof env & { MIO_YUEXI_SECRET?: string };
   const grant = await bindings.DB!.prepare(
     'SELECT enabled,limited,expires,revision FROM yuexi_grants WHERE owner=?',

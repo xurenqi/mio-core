@@ -3,6 +3,8 @@ import { remeExchange } from './reme-transport.mjs';
 
 export const L1_MAX_LENGTH = 1000;
 
+const layers = ['L0', 'L1', 'L2', 'L3.3'];
+
 const operations = {
   read: [], history: [], diff: ['entry_id'],
   replace: ['content', 'expected_revision', 'reason'],
@@ -13,7 +15,7 @@ const operations = {
 
 export const cognitionAdminTool = {
   name: 'yuexi_cognition_admin',
-  description: '所有者专用。按用户明确指示管理月汐 L0、L1、L2。修改需填写读取到的版本及原因。replace 可创建 L2。rollback 恢复该记录修改前的内容。',
+  description: '所有者专用。按用户明确指示管理月汐 L0、L1、L2、L3.3。修改需填写读取到的版本及原因。replace 可创建 L2。rollback 恢复该记录修改前的内容。',
   inputSchema: {
     type: 'object', additionalProperties: false, required: ['layer', 'action'],
     allOf: [{
@@ -21,7 +23,7 @@ export const cognitionAdminTool = {
       then: { properties: { content: { maxLength: L1_MAX_LENGTH } } },
     }],
     properties: {
-      layer: { enum: ['L0', 'L1', 'L2'] },
+      layer: { enum: layers },
       action: { enum: Object.keys(operations) },
       content: { type: 'string', maxLength: 2300 },
       expected_revision: { type: 'string', pattern: '^([a-f0-9]{64}|missing)$' },
@@ -36,7 +38,10 @@ export async function cognitionAdmin(owner: string, input: unknown) {
   if (input === null || typeof input !== 'object' || Array.isArray(input)) throw Error('invalid_arguments');
   const payload = input as Record<string, unknown>;
   const { layer, action } = payload;
-  if (!['L0', 'L1', 'L2'].includes(String(layer)) || typeof action !== 'string' || !Object.hasOwn(operations, action)) {
+  if (!layers.includes(String(layer)) || typeof action !== 'string' || !Object.hasOwn(operations, action)) {
+    throw Error('invalid_arguments');
+  }
+  if (layer === 'L3.3' && !['read', 'history', 'replace', 'rollback', 'discard'].includes(action)) {
     throw Error('invalid_arguments');
   }
   const fields = ['layer', 'action', ...operations[action as keyof typeof operations]];

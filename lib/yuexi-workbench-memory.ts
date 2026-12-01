@@ -127,27 +127,29 @@ async function coreMemory(owner:string,layer:string,query:URLSearchParams) {
   if(current.state!=='done') return error(current);
   const mode=query.get('mode');
   const reason='<label>修改原因<input name="reason" maxlength="200" required></label>';
+  if(mode==='edit' && layer==='L3.3') return editForm(layer,'replace',current.revision,
+    `<label>留言正文<textarea name="content" required>${esc(current.content)}</textarea></label>${reason}`)+link(layer,'取消');
   if(mode==='edit') return editForm(layer,'replace',current.revision,
     `<label>正文${layer==='L1'?'（最多 '+L1_MAX_LENGTH+' 字符）':''}<textarea name="content" required ${layer==='L1'?'':'maxlength="2300"'}>${esc(current.content)}</textarea></label>${reason}`)+link(layer,'取消');
   if(mode==='history') {
     const history=await workbenchData(owner,{layer,action:'history'});
     if(history.state!=='done') return error(history);
-    return list(history.entries).map(entry=>`<article class="record"><p>${esc(timestamp(entry.created))} · ${esc(entry.reason)}</p>
-${entry.outcome==='done'?editForm(layer,'rollback',current.revision,reason,field('entry_id',entry.id),'恢复修改前版本'):''}</article>`
+    return list(history.entries).map(entry=>`<article class="record"><p>${esc(timestamp(entry.created))} · ${esc(entry.reason??'')}</p>
+${(layer==='L3.3'||entry.outcome==='done')?editForm(layer,'rollback',current.revision,reason,field('entry_id',entry.id),'恢复修改前版本'):''}</article>`
     ).join('')||'<p>暂无历史版本。</p>';
   }
+  if(mode==='delete' && layer==='L3.3' && current.content) return editForm(layer,'discard',current.revision,reason,'','删除留言')+link(layer,'取消');
   return text(current.content??'暂无内容')+
-    `<div class="actions">${link(layer,'编辑',{mode:'edit'})}${link(layer,'历史版本',{mode:'history'})}${link(layer,'刷新')}</div>`;
+    `<div class="actions">${link(layer,current.content?'编辑':'新增',{mode:'edit'})}${layer==='L3.3'&&current.content?link(layer,'删除',{mode:'delete'}):''}${link(layer,'历史版本',{mode:'history'})}${link(layer,'刷新')}</div>`;
 }
 
-export async function renderMemory(owner:string,query:URLSearchParams, readNote:()=>Promise<string>) {
+export async function renderMemory(owner:string,query:URLSearchParams) {
   const selected=query.get('layer');
   const body=await (async()=>{
     if (!layers.some(([id])=>id===selected) || !selected) return '';
     try {
       if(selected==='L3.1'||selected==='L4') return await browse(owner,selected,query);
       if(selected==='L3.2') return await shortMemory(owner,query);
-      if(selected==='L3.3') return await readNote()+link('L3.3','刷新');
       return await coreMemory(owner,selected,query);
     } catch { return error(null); }
   })();
@@ -182,12 +184,13 @@ export async function saveMemory(owner:string,form:URLSearchParams) {
       }
     } else if(action==='restore' && version.test(form.get('version')||'')) input.version=form.get('version');
     else return target('invalid');
-  } else if (['L0','L1','L2'].includes(layer) && ['replace','rollback'].includes(action)) {
+  } else if ((['L0','L1','L2'].includes(layer) && ['replace','rollback'].includes(action)) ||
+      (layer==='L3.3' && ['replace','rollback','discard'].includes(action))) {
     const reason=form.get('reason')?.trim()||'';
     if (!reason||reason.length>200) return target('invalid');
     input.reason=reason;
     if(action==='replace') input.content=form.get('content');
-    else {
+    else if(action==='rollback') {
       const entry_id=Number(form.get('entry_id'));
       if(!Number.isSafeInteger(entry_id)||entry_id<1) return target('invalid');
       input.entry_id=entry_id;

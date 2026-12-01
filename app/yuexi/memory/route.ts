@@ -137,8 +137,7 @@ ${panel('提醒回执', reminderBody, '/yuexi/reminders', '全部回执')}</div>
   }
 
   if (tab === 'memory') {
-    return workbenchPage(tab,await renderMemory(owner,query,async()=>handoff(
-      await observe(readMemoryLayer(owner,{layer:'L3.3'})))));
+    return workbenchPage(tab,await renderMemory(owner,query));
   }
 
   const bindings=env as typeof env & {MIO_YUEXI_SECRET?:string};
