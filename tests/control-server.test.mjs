@@ -23,7 +23,8 @@ for(const name of ['control-protocol.mjs','server-guide.generated.mjs','behavior
 const approvalUrl='data:text/javascript;base64,'+Buffer.from(ts.transpileModule(approvalSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ES2022}}).outputText).toString('base64');
 const approval=await import(approvalUrl);
 let source=readFileSync(new URL('../lib/control-server.ts',import.meta.url),'utf8')
-  .replace("import {env} from 'cloudflare:workers';","const env=globalThis.__mioTestEnvironment;")
+  .replace("import {env,waitUntil} from 'cloudflare:workers';","const env=globalThis.__mioTestEnvironment; const waitUntil=()=>{};")
+  .replace("'./idle-cognition-runner.mjs'",JSON.stringify(new URL('../lib/idle-cognition-runner.mjs',import.meta.url).href))
   .replace("'./control-protocol.mjs'",JSON.stringify(new URL('../lib/control-protocol.mjs',import.meta.url).href))
   .replace("'./server-guide.generated.mjs'",JSON.stringify(new URL('../lib/server-guide.generated.mjs',import.meta.url).href))
   .replace("'./rules-protocol.mjs'",JSON.stringify(new URL('../lib/rules-protocol.mjs',import.meta.url).href))

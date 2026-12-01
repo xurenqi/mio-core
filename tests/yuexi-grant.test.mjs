@@ -14,7 +14,7 @@ function fixture(){
 test('migration preserves legacy authorization, new defaults and expiry boundary',async()=>{
  const db=fixture();assert.equal(yuexiGrantActive(await getYuexiGrant(db,'legacy'),1999),true);
  assert.equal(yuexiGrantActive(await getYuexiGrant(db,'legacy'),2000),false);
- assert.deepEqual(await getYuexiGrant(db,'new'),{expires:0,limited:1,minutes:480,enabled:0,preference_limited:1});
+ assert.deepEqual(await getYuexiGrant(db,'new'),{expires:0,limited:0,minutes:480,enabled:0,preference_limited:0});
  for(const minutes of YUEXI_DURATIONS){
   await setYuexiGrant(db,'owner',{action:'authorize',limited:true,minutes},1000);
   const row=await getYuexiGrant(db,'owner');
