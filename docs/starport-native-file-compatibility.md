@@ -57,3 +57,15 @@ Before a real probe, establish the supported host-issued file authorization and 
 Cloudflare account access is not evidence of access to a Sites-managed bucket. The original private storage is already reachable through its owner page; do not create a second bucket merely to test this contract.
 
 No endpoint, transport, plugin registration, permission change or production deployment is included in this review branch.
+
+
+## 2026-12-04 — Sites and platform verification
+
+Reviewed branch head `cfed8e605443935d77a4012c52f1a2c126314c83`.
+Sites reports Mio Core Control Center v65 at `29d22f8bc2a0f21de7ea79c86f9a5c5256265496`, a live MCP connection, and no current preview URL. The Sites configuration lists `MIO_STARPORT_UPLOAD_SECRET` as a secret. This establishes that the setting exists, not that the Tencent-side signer is configured or that any upload succeeded. Existing routes use the private BUCKET binding, owner access for download, and the separate signed upload protocol.
+
+The [Plugin reference](https://developers.openai.com/plugins/reference#define-file-inputs) specifies the four file input properties and the Scan Tools schema validation. It describes temporary URLs for incoming files and widget file helpers. It does not document a tool result contract that materializes arbitrary server bytes as a ChatGPT work file. The [connection and testing guide](https://developers.openai.com/plugins/deploy/connect-chatgpt) describes connecting a development MCP endpoint. The Sites integration provisions or refreshes its MCP tool list on publication, and the Sites tools in this session expose no isolated scan against the existing project's R2 binding. The installed Mio Core tool list has no native probe tool. No production version was published.
+
+Generated the probe's synthetic UTF-8 text in the work environment: 30 bytes, SHA256 `9435c99a10d3c8e5bf4814199412f3c6bdd81ff5c1c6fd2d900dc88dd6a80f75`. This is the local expected digest only. No bytes travelled between the work environment and the server in this check. The six existing simulated probe tests and the prior Google Drive binary round trip were not repeated.
+
+Resume with an owner-authenticated, isolated custom MCP development connection. First show that the host authorizes a work-generated file reference and lets a trusted reader resolve that designated fixture under the existing size and origin restrictions. Then verify a documented or platform-approved file result by independently hashing the returned bytes after the client materializes them in the work directory. Record both receipts before wiring the existing private R2 exchange or opening production transfer access. Keep the source archive and all production data outside the probe.
